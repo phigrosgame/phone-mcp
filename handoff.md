@@ -31,6 +31,7 @@
 
 - 6.17 起做了金鑰輪替：Android 9 以上手機認的是主人的新金鑰（CN=Phone MCP，憑證 SHA-256 238214a0e13afb88…），舊的 debug.keystore 只留著簽 v1/v2。
 - 新金鑰放在專案資料夾 `release-key/`（key.pem、key.pk8、cert.pem、lineage），**不上傳存取庫**。主人自己也有一份備份。
+- 主人可能把 key.pem 也自己傳到存取庫的 `release-key-public/`：有的話直接拿來用。
 - 接手的人如果沒有 `release-key/`：向主人要 key.pem 和 cert.pem，放進 `release-key/`，再跑 `openssl pkcs8 -topk8 -inform PEM -outform DER -nocrypt -in key.pem -out key.pk8`。lineage 檔在存取庫的 `release-key-public/lineage`（裡面只有憑證，不是祕密）。
 - build.sh 會自動判斷：有 release-key 就用新金鑰 + lineage 簽；有 debug.keystore 就一起簽；兩個都沒有就停下來。
 
