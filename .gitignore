@@ -1,8 +1,7 @@
-build/
-*.apk
-*.zip
 debug.keystore
 *.keystore
 *.jks
+build/*.apk
+/phone-mcp.apk
 .gradle/
 __pycache__/
