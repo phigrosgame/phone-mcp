@@ -103,6 +103,11 @@ touch -t 198001010000 "$OUT/dex/classes.dex"
 
 echo "5/5 sign"
 KS="$HERE/debug.keystore"
+if [ ! -f "$KS" ] && [ "${NEW_KEY:-}" != "1" ]; then
+  echo "找不到 debug.keystore：手機上的版本是用原本那把簽的，換新金鑰會裝不上（只能解除安裝重裝）。" >&2
+  echo "請先向主人要回原本的 debug.keystore 放到 $HERE；確定要換新金鑰才用 NEW_KEY=1 bash build.sh。" >&2
+  exit 1
+fi
 if [ ! -f "$KS" ]; then
   keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias androiddebugkey \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Phone MCP Debug,O=Android,C=US" >/dev/null 2>&1
