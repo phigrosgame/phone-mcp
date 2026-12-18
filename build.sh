@@ -103,16 +103,30 @@ touch -t 198001010000 "$OUT/dex/classes.dex"
 
 echo "5/5 sign"
 KS="$HERE/debug.keystore"
-if [ ! -f "$KS" ] && [ "${NEW_KEY:-}" != "1" ]; then
-  echo "找不到 debug.keystore：手機上的版本是用原本那把簽的，換新金鑰會裝不上（只能解除安裝重裝）。" >&2
-  echo "請先向主人要回原本的 debug.keystore 放到 $HERE；確定要換新金鑰才用 NEW_KEY=1 bash build.sh。" >&2
-  exit 1
+RK="$HERE/release-key"   # 主人的新金鑰（6.17 起）：key.pk8 + cert.pem + lineage（舊→新輪替紀錄）。不上傳存取庫。
+OLD_SIGNER="--ks $KS --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey"
+if [ -f "$RK/key.pk8" ] && [ -f "$RK/cert.pem" ] && [ -f "$RK/lineage" ]; then
+  if [ -f "$KS" ]; then
+    # 舊金鑰簽 v1/v2，新金鑰簽 v3 並附輪替紀錄：已裝舊版的手機照常更新，之後只認新金鑰
+    "$BT/apksigner" sign --v4-signing-enabled false $OLD_SIGNER \
+      --next-signer --key "$RK/key.pk8" --cert "$RK/cert.pem" \
+      --lineage "$RK/lineage" --out "$HERE/phone-mcp.apk" "$OUT/aligned.apk"
+  else
+    # 沒有舊金鑰也能簽：只用新金鑰，靠 lineage 讓 Android 9 以上的手機接受
+    "$BT/apksigner" sign --v4-signing-enabled false --key "$RK/key.pk8" --cert "$RK/cert.pem" \
+      --lineage "$RK/lineage" --out "$HERE/phone-mcp.apk" "$OUT/aligned.apk"
+  fi
+else
+  if [ ! -f "$KS" ] && [ "${NEW_KEY:-}" != "1" ]; then
+    echo "找不到簽章金鑰：需要 release-key/（key.pk8、cert.pem、lineage，向主人要）或舊的 debug.keystore。" >&2
+    echo "換一把全新金鑰，手機會裝不上（只能解除安裝重裝）；確定要才用 NEW_KEY=1 bash build.sh。" >&2
+    exit 1
+  fi
+  if [ ! -f "$KS" ]; then
+    keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias androiddebugkey \
+      -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Phone MCP Debug,O=Android,C=US" >/dev/null 2>&1
+  fi
+  "$BT/apksigner" sign --v4-signing-enabled false $OLD_SIGNER --out "$HERE/phone-mcp.apk" "$OUT/aligned.apk"
 fi
-if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias androiddebugkey \
-    -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Phone MCP Debug,O=Android,C=US" >/dev/null 2>&1
-fi
-"$BT/apksigner" sign --v4-signing-enabled false --ks "$KS" --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey --out "$HERE/phone-mcp.apk" "$OUT/aligned.apk"
 "$BT/apksigner" verify "$HERE/phone-mcp.apk"
 echo "Built: $HERE/phone-mcp.apk"

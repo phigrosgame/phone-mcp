@@ -5,3 +5,9 @@ build/*.apk
 /phone-mcp.apk
 .gradle/
 __pycache__/
+release-key/
+*.pem
+*.pk8
+lineage*
+!release-key-public/
+!release-key-public/*

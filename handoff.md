@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-- 手機上確認裝著的是 **6.15（versionCode 41）**。**6.16（versionCode 42）已打包、還沒確認有沒有裝**：先查手機 APK 的 sha256（見「發版」），6.15 = a09ba3ee…，6.16 = 0da00527…。
+- 手機上確認裝著的是 **6.16（versionCode 42，sha256 0da00527…）**（12-18 查過）。**6.17（versionCode 43，sha256 147effec…）已打包，等主人同意安裝**：只改了簽章（金鑰輪替），功能跟 6.16 一樣。
 - 目標：戰爭回響「斬首蓄勢·殘酷」還沒過（最好成績 2 隻 Boss 打掉 1 隻）。6.16 加了紅圈閃避，**還沒實測**。
 - 22:09 時 MCP 連線是斷的（連接器回 404），要請主人重開 Termux 的 `~/mcp.sh` 和 App 的服務。
 
@@ -26,13 +26,21 @@
 - 訓練與自動標註腳本：`training/`；給人看的使用說明：`README.md`
 - 上一個接手者的工作筆記：`/mnt/project-files/.task-notes/cmsg_01FxgtrCXpgBtUrF8XAd5AZ2RMvpQ3yHJh2FqfEQT38jWz/working-notes.md`
 
+
+## 簽章金鑰（6.17 起換成主人自己的金鑰）
+
+- 6.17 起做了金鑰輪替：Android 9 以上手機認的是主人的新金鑰（CN=Phone MCP，憑證 SHA-256 238214a0e13afb88…），舊的 debug.keystore 只留著簽 v1/v2。
+- 新金鑰放在專案資料夾 `release-key/`（key.pem、key.pk8、cert.pem、lineage），**不上傳存取庫**。主人自己也有一份備份。
+- 接手的人如果沒有 `release-key/`：向主人要 key.pem 和 cert.pem，放進 `release-key/`，再跑 `openssl pkcs8 -topk8 -inform PEM -outform DER -nocrypt -in key.pem -out key.pk8`。lineage 檔在存取庫的 `release-key-public/lineage`（裡面只有憑證，不是祕密）。
+- build.sh 會自動判斷：有 release-key 就用新金鑰 + lineage 簽；有 debug.keystore 就一起簽；兩個都沒有就停下來。
+
 ## 打包、發版、安裝
 
 - 打包：`cd /mnt/project-files/phone-mcp && bash build.sh`（要在專案資料夾裡跑，從 /tmp 跑會壞）。
   - 容器重建後先裝工具：`sudo apt-get install aapt zipalign apksigner dalvik-exchange`
   - 簽章金鑰 debug.keystore 在專案資料夾裡，不會變。
   - 用 dx 轉 dex：只能 Java 8 位元碼、**不能用 lambda**（會 NoSuchMethodError metafactory）；ONNX Runtime 卡在 **1.19.2**。
-  - 版本號在 `app/build.gradle.kts`。下一版用 **6.17 / 43**。
+  - 版本號在 `app/build.gradle.kts`。下一版用 **6.18 / 44**。
 - 發版：`bash tools/release.sh 舊版號`（例：`bash tools/release.sh 6.16`），產生 APK 和差分更新包（約 300 KB）並自己驗證。
 - 發版前確認手機上的 APK 和 releases 裡的舊版一樣：
   `run_command as=app: sha256sum "$(pm path com.phonemcp | sed 's/package://' | head -1)"`
