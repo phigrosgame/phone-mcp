@@ -339,3 +339,51 @@ App 最下面有按鈕可以直接跳過去：
 - 查了 Shizuku 和 MAA（MaaFwApp）的原始碼：Shizuku 是按 App 的 uid 記住授權，正常更新不會掉；MAA 更新時是把 APK 交給系統安裝器（FileProvider + ACTION_VIEW），從不經 Shizuku 的 `pm install` 自己裝。
 - 我們以前的「更新」按鈕和 `update_self` 都是在 Shizuku 的 shell 端跑 `pm install` 把自己蓋掉，正好和授權掉、卡「連線中」同時出現。
 - 5.4：`update_self` 關閉；「更新」按鈕只用 Shizuku 讀下載資料夾，檢查簽章與版本後打開系統安裝畫面，由主人按「更新」。第一次 Android 會問要不要允許「手機 MCP」安裝應用程式，要不要允許由主人決定。
+
+## 十九、開發注意事項（接手改程式的人必讀）
+
+### 每發一版都要做的事
+- **一定要給更新包（patch）**：主人是用 App 裡的「更新」按鈕套用 `phone-mcp-舊版-to-新版.patch` 來更新的，只給 APK 不夠。用 `bash tools/release.sh 舊版號`（例：`bash tools/release.sh 6.17`）一次產生 `releases/phone-mcp-新版.apk` 和 patch，並自己驗證（要看到 `patch ok`）。把 **patch 附在對話裡**給主人下載。
+- 做 patch 前先確認手機上裝的就是 releases 裡的那個舊版，不然 patch 套不上：
+  ```
+  run_command as=shizuku: sha256sum "$(pm path com.phonemcp | sed 's/package://' | head -1)"
+  ```
+  跟 `sha256sum releases/phone-mcp-舊版.apk` 比對。
+- 版本號在 `app/build.gradle.kts`（versionCode、versionName），每版都要加。手機拒絕裝版本號沒變大的 APK。
+- 發完版：更新 `handoff.md`（現況、版本紀錄、下一版版號），再 commit + push 到 GitHub 存取庫（phigrosgame/phone-mcp）。GitHub Releases 這邊用不了，APK 直接放在存取庫的 `releases/`；大檔案一次推約 4 個。
+
+### 安裝規則
+- **新版要主人同意才能裝**（主人原話：「测试你随时都可以测，但是更新版本先不要」）。
+- 只走系統安裝畫面（patch + App 的「更新」按鈕）。**不要用 Shizuku 的 `pm install`，也不要用 `update_self`**：會讓 Shizuku 掉授權。
+- 裝完用 `get_screen_info` 確認版本號和 Shizuku「已連上」；掉了可以代按 Shizuku 的「允許」。
+
+### 編譯
+- 一定要在專案資料夾裡跑：`cd /mnt/project-files/phone-mcp && bash build.sh`（從別的資料夾跑會壞）。
+- 容器重建後先裝工具：`sudo apt-get install aapt zipalign apksigner dalvik-exchange`。
+- 用 dx 轉 dex：**只能 Java 8 位元碼、不能用 lambda 和方法參照**（手機上會 NoSuchMethodError metafactory，編譯時不會報錯）。用匿名類別代替。
+- ONNX Runtime 卡在 **1.19.2**（新版要換成 d8 才能用）。int8 模型 + xnnpack 載入會失敗，用 cpu。
+- 編譯輸出尾巴出現 Java 堆疊時，先看是不是 JAVA_TOOL_OPTIONS 的雜訊；以 `rc=0` 和 `apksigner verify` 通過為準。
+
+### 簽章金鑰（最容易出大事）
+- 6.17 起用主人自己的金鑰（`release-key/`：key.pk8、cert.pem、lineage）做金鑰輪替，舊的 `debug.keystore` 只簽 v1/v2。build.sh 會自動選。
+- **金鑰換掉，手機就裝不上新版**，只能解除安裝重裝：設定、密鑰、權限全部重來，舊 patch 也全部作廢。
+- build.sh 找不到金鑰會停下來；**不要用 `NEW_KEY=1` 硬生一把新的**，除非主人同意重裝。沒有金鑰就向主人要（見 handoff.md「簽章金鑰」）。
+- 私鑰（key.pem、key.pk8、debug.keystore）不進存取庫，`.gitignore` 已擋；公開的 cert.pem 和 lineage 在 `release-key-public/`。
+
+### 給主人檔案
+- 放在手機的 `/storage/emulated/0/` 底下（例：`/storage/emulated/0/Download/`），指令裡寫完整路徑。Termux 的 `~/` 或 App 私有資料夾主人看不到。
+- 檔案管理員看不到時，叫系統重新掃描：
+  ```
+  am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///storage/emulated/0/Download/檔名
+  ```
+
+### 連線與手機
+- ngrok 免費方案每月 1 GB、2 萬次請求：截圖盡量小（max_size 960 以下），等待時每 10 秒看一次就好。
+- 記憶體快滿時載入大模型可能把連線弄斷；戰鬥用 int8 模型。
+- 錄影（record_frames）只有 App 自己讀得到，看錄影用 `record_frames action:preview`。
+- 不要對 MaaMeow 資料夾做遞迴搜尋（會跑滿 30 秒、加重卡頓）。
+- 密鑰、ngrok token、手機 PIN 不寫進任何檔案或訊息。
+
+### 程式碼位置速查
+- 自動戰鬥 `AutoFight.java`、戰爭回響 `WarEcho.java`、錄影 `MoreTools.java`、獨立螢幕 `ShellVd.java`、注入觸控 `ShellService.java`、尋路 `NavMesh` / `NavTools`。
+- 手機上給 AI 的說明在 `app/src/main/assets/handbook.md`、`notes_default.md`：加新工具或改參數時一起改，不然手機上的 AI 不知道。
