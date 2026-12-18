@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">手機 MCP</string>
+    <string name="a11y_description">讓你自己的 AI（通過 MCP 連接）像人一樣操控這臺手機：看屏幕、截圖、點擊、滑動、多指觸控、輸入文字、打開 App。只有帶著本 App 裡顯示的密鑰的程序才能連進來。在本 App 裡把 MCP 服務關掉，或在這裡關掉無障礙服務，就會立刻停止。</string>
+</resources>

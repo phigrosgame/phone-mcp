@@ -1,0 +1,446 @@
+package com.phonemcp;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 明日方舟：终末地 event "战争回响": walk the menus into one challenge stage with OCR checks at every step, then start
+ * auto_fight. One call does what took a dozen screenshot / tap round trips. Coordinates are for a 2392x1080 screen and
+ * are scaled to the frame size.
+ */
+final class WarEcho {
+    private WarEcho() {
+    }
+
+    static volatile boolean running, stopFlag;
+    static volatile String last = "not run yet";
+
+    static boolean handles(String n) {
+        return "war_echo".equals(n);
+    }
+
+    private static JSONObject prop(String type, String desc) throws org.json.JSONException {
+        return new JSONObject().put("type", type).put("description", desc);
+    }
+
+    static void addTools(JSONArray t) throws org.json.JSONException {
+        t.put(new JSONObject().put("name", "war_echo").put("description",
+                "明日方舟：终末地 event 战争回响: from the game's main screen (or the stage list, or the team screen), open the event, pick the "
+                        + "stage and difficulty, start the challenge, close the stage notes, walk to the start point and touch it, then start "
+                        + "auto_fight. Runs in the background: action start | status | stop. Every step checks the screen text before it taps.")
+                .put("inputSchema", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                        .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("start").put("status").put("stop")))
+                        .put("stage", prop("string", "斩首蓄势 | 铳弹砺石 | 裂地旧创 (traditional characters are fine)"))
+                        .put("difficulty", prop("string", "普通 | 困难 | 残酷 (traditional characters are fine; default 困难)"))
+                        .put("fight", prop("boolean", "start auto_fight once in the stage (default true)"))
+                        .put("fight_args", prop("object", "arguments passed on to auto_fight (action start is added), e.g. "
+                                + "{\"preset\":\"42羊狼安\",\"model\":\"int8\",\"charge_break\":\"combo_ult\"}")))
+                        .put("required", new JSONArray().put("action"))));
+    }
+
+    static JSONObject text(String s) throws Exception {
+        return AutoFight.text(s);
+    }
+
+    private static final String TRAD = "斬勢銃彈礪舊創難殘戰爭響撥開說明觸碰擊離";
+    private static final String SIMP = "斩势铳弹砺旧创难残战争响拨开说明触碰击离";
+
+    static String simp(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            int k = TRAD.indexOf(c);
+            b.append(k >= 0 ? SIMP.charAt(k) : c);
+        }
+        return b.toString().trim();
+    }
+
+    static JSONObject call(String name, JSONObject a, final ScriptTools b) throws Exception {
+        final PhoneService svc = PhoneService.instance;
+        if (svc == null) return McpServer.errorResult("accessibility service is off");
+        String act = a.optString("action", "status");
+        if ("status".equals(act)) return text((running ? "running. " : "") + last);
+        if ("stop".equals(act)) {
+            stopFlag = true;
+            if (AutoFight.running) AutoFight.stopFlag = true;
+            return text(running ? "stopping" : "not running (auto_fight told to stop too)");
+        }
+        if (!"start".equals(act)) return McpServer.errorResult("action must be start, status or stop");
+        final String stage = simp(a.optString("stage", ""));
+        if (!stage.equals("斩首蓄势") && !stage.equals("铳弹砺石") && !stage.equals("裂地旧创"))
+            return McpServer.errorResult("stage must be 斩首蓄势, 铳弹砺石 or 裂地旧创");
+        final String diff = simp(a.optString("difficulty", "困难"));
+        if (!diff.equals("普通") && !diff.equals("困难") && !diff.equals("残酷"))
+            return McpServer.errorResult("difficulty must be 普通, 困难 or 残酷");
+        final boolean fight = a.optBoolean("fight", true);
+        final JSONObject fa = new JSONObject();
+        JSONObject in = a.optJSONObject("fight_args");
+        if (in != null) {
+            Iterator<String> it = in.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                fa.put(k, in.get(k));
+            }
+        }
+        fa.put("action", "start");
+        if (running) return McpServer.errorResult("already running; stop it first");
+        if (fight && AutoFight.running) return McpServer.errorResult("auto_fight is already running");
+        running = true;
+        stopFlag = false;
+        last = "starting";
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Run r = new Run(svc, b);
+                try {
+                    last = r.go(stage, diff, fight, fa);
+                } catch (Throwable e) {
+                    last = "error at step " + r.step + ": " + e.getMessage() + ". " + r.log;
+                } finally {
+                    running = false;
+                }
+            }
+        }, "war-echo").start();
+        return text("started " + stage + " " + diff + " (war_echo status / stop)");
+    }
+
+    static final class Run {
+        final PhoneService svc;
+        final ScriptTools b;
+        final StringBuilder log = new StringBuilder();
+        String step = "start";
+        int w = 2392, h = 1080;
+        List<Ocr.Text> seen;
+        final long t0 = System.currentTimeMillis();
+
+        Run(PhoneService svc, ScriptTools b) {
+            this.svc = svc;
+            this.b = b;
+        }
+
+        void say(String s) {
+            step = s;
+            last = String.format(Locale.US, "%.0f s: %s. %s", (System.currentTimeMillis() - t0) / 1000.0, s, log);
+        }
+
+        void check() throws Exception {
+            if (stopFlag) throw new Exception("stopped");
+        }
+
+        List<Ocr.Text> look() throws Exception {
+            check();
+            Img f = svc.scripts.screen();
+            w = f.w;
+            h = f.h;
+            seen = svc.scripts.ocr().read(f);
+            return seen;
+        }
+
+        /** the text line that contains key, inside [x0,x1) of the width (fractions), or null. */
+        Ocr.Text find(String key, double x0, double x1) {
+            if (seen == null) return null;
+            Ocr.Text best = null;
+            for (Ocr.Text t : seen) {
+                if (t.text.contains("UID")) continue;   // never use or log the account id line
+                if (!simp(t.text).contains(key)) continue;
+                double cx = (t.x + t.w / 2.0) / w;
+                if (cx < x0 || cx >= x1) continue;
+                if (best == null || t.score > best.score) best = t;
+            }
+            return best;
+        }
+
+        Ocr.Text find(String key) {
+            return find(key, 0, 1.01);
+        }
+
+        void tapAt(Ocr.Text t) throws Exception {
+            b.callTool("tap", new JSONObject().put("x", t.x + t.w / 2).put("y", t.y + t.h / 2).put("duration_ms", 120));
+        }
+
+        void tapRef(int x, int y) throws Exception {
+            check();
+            b.callTool("tap", new JSONObject().put("x", Math.round(x * (w / 2392.0))).put("y", Math.round(y * (h / 1080.0)))
+                    .put("duration_ms", 120));
+        }
+
+        /** OCR only part of the screen (fractions of width / height): much faster than the whole frame. */
+        List<Ocr.Text> lookPart(double x0, double y0, double x1, double y1) throws Exception {
+            check();
+            Img f = svc.scripts.screen();
+            w = f.w;
+            h = f.h;
+            int rx = (int) (x0 * w), ry = (int) (y0 * h);
+            Img c = f.crop(new int[]{rx, ry, (int) ((x1 - x0) * w), (int) ((y1 - y0) * h)});
+            List<Ocr.Text> in = svc.scripts.ocr().read(c);
+            java.util.ArrayList<Ocr.Text> out = new java.util.ArrayList<Ocr.Text>();
+            for (Ocr.Text t : in) out.add(new Ocr.Text(t.text, t.score, t.x + rx, t.y + ry, t.w, t.h));
+            seen = out;
+            return out;
+        }
+
+        Ocr.Text waitForPart(String key, double x0, double y0, double x1, double y1, long ms) throws Exception {
+            long end = System.currentTimeMillis() + ms;
+            while (true) {
+                lookPart(x0, y0, x1, y1);
+                Ocr.Text t = find(key);
+                if (t != null) return t;
+                if (System.currentTimeMillis() > end) return null;
+                Thread.sleep(500);
+            }
+        }
+
+        // ---------------------------------------------------------------- finding the start point (触碰)
+
+        Ocr.Text touchPrompt() throws Exception {
+            lookPart(0.52, 0.48, 0.82, 0.70);
+            return find("触碰");
+        }
+
+        boolean objectiveTouch() throws Exception {
+            lookPart(0.0, 0.33, 0.36, 0.48);
+            return find("触摸光点") != null || find("光点") != null;
+        }
+
+        /** Joystick push: deg 0 = forward, 90 = right. */
+        void stick(double deg, long ms) throws Exception {
+            check();
+            double sx = w / 2392.0, sy = h / 1080.0;
+            int cx = (int) Math.round(395 * sx), cy = (int) Math.round(830 * sy), r = (int) Math.round(130 * sy);
+            b.callTool("touch_down", new JSONObject().put("finger", "we_stick").put("x", cx).put("y", cy));
+            try {
+                int tx = cx + (int) Math.round(Math.sin(Math.toRadians(deg)) * r), ty = cy - (int) Math.round(Math.cos(Math.toRadians(deg)) * r);
+                for (int i = 1; i <= 4; i++) {
+                    b.callTool("touch_move", new JSONObject().put("finger", "we_stick")
+                            .put("x", cx + (tx - cx) * i / 4).put("y", cy + (ty - cy) * i / 4));
+                    Thread.sleep(30);
+                }
+                Thread.sleep(Math.max(0, ms - 120));
+            } finally {
+                b.callTool("touch_up", new JSONObject().put("finger", "we_stick"));
+            }
+            Thread.sleep(250);
+        }
+
+        /** Turn the camera: positive = right. A 600 px swipe on the right half is about 90 degrees. */
+        void turn(double deg) throws Exception {
+            check();
+            double sx = w / 2392.0, sy = h / 1080.0;
+            int px = (int) Math.round(deg / 90.0 * 600 * sx);
+            if (Math.abs(px) < 8) return;
+            int x0 = (int) Math.round(1500 * sx), y = (int) Math.round(560 * sy);
+            int x1 = Math.max(1, Math.min(w - 2, x0 + px));
+            if (x1 - x0 != px) x0 = Math.max(1, Math.min(w - 2, x1 - px));
+            b.callTool("gesture", new JSONObject().put("strokes", new JSONArray().put(new JSONObject()
+                    .put("points", new JSONArray().put(new JSONArray().put(x0).put(y)).put(new JSONArray().put(x0 + px).put(y)))
+                    .put("duration_ms", 450))));
+            Thread.sleep(350);
+        }
+
+        /** The light point: a small white glowing spot on the ground, clearly brighter than a ring around it.
+         *  Returns its x as a fraction of the width, or NaN. Player, joystick and buttons are masked out. */
+        double orb() throws Exception {
+            check();
+            Img f = svc.scripts.screen();
+            w = f.w;
+            h = f.h;
+            int sw = 320, sh = Math.max(1, f.h * 320 / f.w);
+            Img s = f.resize(sw, sh);
+            float[] lum = new float[sw * sh];
+            boolean[] grey = new boolean[sw * sh];
+            for (int i = 0; i < lum.length; i++) {
+                int q = s.px[i], r = (q >> 16) & 255, g = (q >> 8) & 255, bb = q & 255;
+                lum[i] = (r + g + bb) / 3f;
+                grey[i] = Math.max(r, Math.max(g, bb)) - Math.min(r, Math.min(g, bb)) <= 25;
+            }
+            double best = 0, bx = Double.NaN;
+            for (int y = (int) (sh * 0.33); y < (int) (sh * 0.88); y++) {
+                for (int x = (int) (sw * 0.10); x < (int) (sw * 0.73); x++) {
+                    if (x < sw * 0.22 && y > sh * 0.62) continue;           // joystick
+                    if (x > sw * 0.62 && y > sh * 0.80) continue;           // buttons
+                    if (x > sw * 0.42 && x < sw * 0.58 && y > sh * 0.38) continue;   // the player
+                    int i = y * sw + x;
+                    // the glow peaks near 230 (235 missed it, 6.16); its core is a small bright disc, not one pixel
+                    if (lum[i] < 222 || !grey[i]) continue;
+                    if (x < 1 || y < 1 || x >= sw - 1 || y >= sh - 1) continue;
+                    float core = 0;
+                    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) core += lum[(y + dy) * sw + x + dx];
+                    if (core / 9 < 205) continue;
+                    float[] ring = new float[24];
+                    int n = 0;
+                    for (int r : new int[]{7, 10})
+                        for (int a = 0; a < 360; a += 30) {
+                            int yy = (int) (y + r * Math.sin(Math.toRadians(a))), xx = (int) (x + r * Math.cos(Math.toRadians(a)));
+                            if (yy >= 0 && yy < sh && xx >= 0 && xx < sw) ring[n++] = lum[yy * sw + xx];
+                        }
+                    if (n < 20) continue;
+                    java.util.Arrays.sort(ring, 0, n);
+                    float c = lum[i] - ring[(int) (n * 0.8)];
+                    if (c >= 60 && c > best) {
+                        best = c;
+                        bx = (x + 0.5) / sw;
+                    }
+                }
+            }
+            return bx;
+        }
+
+        boolean touchAndCheck(Ocr.Text t) throws Exception {
+            tapAt(t);
+            Thread.sleep(1500);
+            return !objectiveTouch();
+        }
+
+        /** Find the light point and touch it: look around for the glow, walk to it in short pushes, and fall back to
+         *  walking a line forward and back. Ground truth is the 触碰 prompt (read with OCR). */
+        boolean findStart() throws Exception {
+            // some runs start the fight at once (timer running, objective already 击败所有敌方单位): nothing to touch
+            for (int i = 0; i < 2; i++) {
+                lookPart(0.0, 0.33, 0.36, 0.48);
+                if (find("触摸") != null || find("光点") != null) break;
+                if (find("击败") != null || find("敌方") != null) {
+                    log.append("no light point this time (fight already on); ");
+                    return true;
+                }
+                Thread.sleep(600);
+            }
+            Ocr.Text t = touchPrompt();
+            if (t != null && touchAndCheck(t)) return true;
+            int walks = 0;
+            for (int look = 0; look < 8 && walks < 30; look++) {
+                double x = orb();
+                if (Double.isNaN(x)) {
+                    turn(45);
+                    continue;
+                }
+                log.append(String.format(Locale.US, "glow at %.2f; ", x));
+                for (int k = 0; k < 10 && walks < 30; k++) {
+                    double off = x - 0.5;
+                    if (Math.abs(off) > 0.07) turn(off * 80);
+                    stick(0, 400);
+                    walks++;
+                    t = touchPrompt();
+                    if (t != null) {
+                        if (touchAndCheck(t)) return true;
+                    }
+                    x = orb();
+                    if (Double.isNaN(x)) break;
+                }
+                look = -1;   // walked toward something: look around again from here
+                if (walks >= 30) break;
+            }
+            // fallback: a line forward, then back past the spawn
+            for (int k = 0; k < 8; k++) {
+                stick(0, 350);
+                t = touchPrompt();
+                if (t != null && touchAndCheck(t)) return true;
+            }
+            turn(180);
+            for (int k = 0; k < 16; k++) {
+                stick(0, 350);
+                t = touchPrompt();
+                if (t != null && touchAndCheck(t)) return true;
+            }
+            return false;
+        }
+
+        /** wait (checking every ~0.8 s) until key shows in the region; null on timeout. */
+        Ocr.Text waitFor(String key, double x0, double x1, long ms) throws Exception {
+            long end = System.currentTimeMillis() + ms;
+            while (true) {
+                look();
+                Ocr.Text t = find(key, x0, x1);
+                if (t != null) return t;
+                if (System.currentTimeMillis() > end) return null;
+                Thread.sleep(800);
+            }
+        }
+
+        Ocr.Text need(String key, double x0, double x1, long ms) throws Exception {
+            Ocr.Text t = waitFor(key, x0, x1, ms);
+            if (t == null) throw new Exception("didn't see " + key + " within " + ms / 1000 + " s");
+            return t;
+        }
+
+        void tapText(String key, double x0, double x1, long ms) throws Exception {
+            say("tap " + key);
+            tapAt(need(key, x0, x1, ms));
+            log.append(key).append("; ");
+            Thread.sleep(900);
+        }
+
+        String go(String stage, String diff, boolean fight, JSONObject fa) throws Exception {
+            say("look at the screen");
+            look();
+            boolean inStage = find("撤离") != null;
+            boolean atTeam = !inStage && find("开始挑战", 0.5, 1.01) != null && find(stage) == null;
+            if (!inStage && !atTeam) {
+                if (find(stage) == null) {
+                    // the event center opens on whichever event was last shown, and other events have 前往 buttons too:
+                    // only trust 前往 when this page's title (right side) is 战争回响
+                    if (find("战争回响", 0.6, 1.01) == null || find("前往", 0.7, 1.01) == null) {
+                        if (find("活动中心", 0, 0.3) == null) {
+                            say("open the event center");
+                            Ocr.Text c = null;
+                            for (int i = 0; i < 3 && c == null; i++) {
+                                tapRef(1740, 56);
+                                c = waitForPart("活动中心", 0, 0, 0.3, 0.12, 5000);
+                            }
+                            if (c == null) throw new Exception("the event center didn't open");
+                            log.append("event center; ");
+                            Thread.sleep(600);
+                            look();
+                        }
+                        say("pick 战争回响 in the event list");
+                        tapAt(need("战争回响", 0, 0.3, 8000));
+                        log.append("战争回响; ");
+                        need("战争回响", 0.6, 1.01, 8000);
+                    }
+                    tapText("前往", 0.7, 1.01, 8000);
+                }
+                tapText(stage, 0, 1.01, 10000);
+                tapText(diff, 0, 0.6, 6000);
+                tapText("开始挑战", 0, 1.01, 6000);
+                Thread.sleep(1500);
+            }
+            if (!inStage) {
+                // team screen: its own 开始挑战 button on the right
+                tapText("开始挑战", 0.5, 1.01, 10000);
+                say("wait for the stage to load");
+                long end = System.currentTimeMillis() + 40000;
+                while (true) {
+                    look();
+                    if (find("关卡说明") != null) {
+                        tapRef(2061, 270);
+                        log.append("closed the stage notes; ");
+                        Thread.sleep(1000);
+                        continue;
+                    }
+                    if (find("撤离") != null) break;
+                    if (System.currentTimeMillis() > end) throw new Exception("the stage didn't load within 40 s");
+                    Thread.sleep(1000);
+                }
+                Thread.sleep(800);
+                say("find the start point (light point)");
+                if (!findStart()) throw new Exception("couldn't find the light point to touch");
+                log.append("touched the start point; ");
+                Thread.sleep(1500);
+            } else {
+                log.append("already in the stage; ");
+            }
+            if (!fight) return "in the stage. " + log;
+            check();
+            say("start auto_fight");
+            JSONObject r = AutoFight.call("auto_fight", fa, b);
+            String rs = r.toString();
+            if (r.optBoolean("isError")) throw new Exception("auto_fight: " + rs);
+            return String.format(Locale.US, "in the stage after %d s; auto_fight started (auto_fight status). %s",
+                    (System.currentTimeMillis() - t0) / 1000, log);
+        }
+    }
+}

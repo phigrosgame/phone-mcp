@@ -1,0 +1,2 @@
+Zone base map images from MaaEnd (https://github.com/MaaEnd/MaaEnd), assets/resource/image/MapLocator, AGPL-3.0.
+The minimap matching in MapLocator.java follows MaaEnd's MapLocator approach (local contrast + masked NCC).

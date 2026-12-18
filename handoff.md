@@ -1,0 +1,134 @@
+# 手機 MCP 接手說明（handoff）
+
+更新：2026-12-16 22:10（台北時間）。接手的人先讀這份，再讀手機上的 `phone_notes`（工具 phone_notes action read）。
+
+## 一句話現況
+
+- 手機上確認裝著的是 **6.15（versionCode 41）**。**6.16（versionCode 42）已打包、還沒確認有沒有裝**：先查手機 APK 的 sha256（見「發版」），6.15 = a09ba3ee…，6.16 = 0da00527…。
+- 目標：戰爭回響「斬首蓄勢·殘酷」還沒過（最好成績 2 隻 Boss 打掉 1 隻）。6.16 加了紅圈閃避，**還沒實測**。
+- 22:09 時 MCP 連線是斷的（連接器回 404），要請主人重開 Termux 的 `~/mcp.sh` 和 App 的服務。
+
+## 這是什麼
+
+- Android App「手機 MCP」（套件名 com.phonemcp），本身就是 MCP 服務器，讓 AI 操控主人的 vivo V50（Android 16，Snapdragon 7 Gen 4，RAM 11 GB）。觸控用 Shizuku 注入（adb 等級，不是 root）。
+- 主要用途：在獨立螢幕（virtual_display）上玩《明日方舟：終末地》（com.gryphline.endfield.gp，亞服），主人用主畫面互不干擾。螢幕 2392x1080。
+- 主人回覆一律用繁體中文。
+
+## 檔案在哪
+
+- 專案資料夾：`/mnt/project-files/phone-mcp/`
+- GitHub 私人存取庫：https://github.com/phigrosgame/phone-mcp （原始碼、模型、patch、這份交接；不含 APK、build/、簽章檔 debug.keystore，簽章檔只在專案資料夾）。改完程式記得 commit + push。
+- 原始碼：`app/src/main/java/com/phonemcp/`
+  - AutoFight.java 自動戰鬥、WarEcho.java 戰爭回響自動進關、MoreTools.java（record_frames 錄影 / 預覽 / red_scan）、ShellVd.java 獨立螢幕、ShellService.java 注入觸控、McpServer.java、NavMesh / NavTools 尋路、Ocr、Nn
+- 模型：`app/src/main/assets/models/autofightv13.onnx`（原版 38 MB）、`autofightv13_int8.onnx`（量化版 10 MB，戰鬥都用這個）
+- 手機上給 AI 的說明：`app/src/main/assets/handbook.md`、`notes_default.md`
+- 每個發出去的 APK 和更新包：`releases/`（phone-mcp-X.apk、phone-mcp-OLD-to-NEW.patch）
+- 訓練與自動標註腳本：`training/`；給人看的使用說明：`README.md`
+- 上一個接手者的工作筆記：`/mnt/project-files/.task-notes/cmsg_01FxgtrCXpgBtUrF8XAd5AZ2RMvpQ3yHJh2FqfEQT38jWz/working-notes.md`
+
+## 打包、發版、安裝
+
+- 打包：`cd /mnt/project-files/phone-mcp && bash build.sh`（要在專案資料夾裡跑，從 /tmp 跑會壞）。
+  - 容器重建後先裝工具：`sudo apt-get install aapt zipalign apksigner dalvik-exchange`
+  - 簽章金鑰 debug.keystore 在專案資料夾裡，不會變。
+  - 用 dx 轉 dex：只能 Java 8 位元碼、**不能用 lambda**（會 NoSuchMethodError metafactory）；ONNX Runtime 卡在 **1.19.2**。
+  - 版本號在 `app/build.gradle.kts`。下一版用 **6.17 / 43**。
+- 發版：`bash tools/release.sh 舊版號`（例：`bash tools/release.sh 6.16`），產生 APK 和差分更新包（約 300 KB）並自己驗證。
+- 發版前確認手機上的 APK 和 releases 裡的舊版一樣：
+  `run_command as=app: sha256sum "$(pm path com.phonemcp | sed 's/package://' | head -1)"`
+- 安裝：把 `.patch` 附在對話裡，主人下載後在 App 裡按「更新」，走系統安裝畫面（Play Protect：更多詳情 → 不掃描就安裝）。
+  - **新版要主人同意才能裝**（主人原話：「测试你随时都可以测，但是更新版本先不要」）。不要用 Shizuku 的 pm install，也不要用 update_self（會讓 Shizuku 掉授權）。
+  - 裝完用 get_screen_info 確認 Shizuku 還是「已連上」；掉了可以代按 Shizuku 的「允許」。
+
+## 連線
+
+- 手機上 Termux 跑 `~/mcp.sh`，用 ngrok 固定網域把手機的 MCP 服務接出來，Claude 這邊的連接器叫「control phone」。手機 VPN 會攔 TLS，mcp.sh 裡已處理憑證。
+- 斷線（工具回 404 / Service Unavailable）：先等 50 秒左右再試一次（有時自己會回來）；還是不行就請主人重開 App 的服務和 `~/mcp.sh`。記憶體快滿時載入大模型可能把連線弄斷，所以戰鬥用 int8。
+- ngrok 免費方案每月 1 GB、2 萬次請求：截圖盡量小（max_size 960）。
+- 密鑰、ngrok token 都不寫進任何檔案或訊息。
+
+## 主人的規則（重點；完整版在手機筆記）
+
+- 不花真錢、不抽卡、不碰付費通行證、不用「×2 理智」、不接受任何條款。遇到就停下來問。
+- 不轉述通知、剪貼簿內容和遊戲 UID（截圖上會看到，不要寫出來）。
+- 不要求、不保存、不輸入手機 PIN 或解鎖手勢（主人主動給也不收）。
+- 刪東西、解除安裝、改系統設定、virtual_display restart:true，先問主人。
+- 凌晨約 1 點（MaaEnd 30 分鐘）、5 點與 6:15 前後（MAA）不開終末地。
+- 活動只做要進關卡的挑戰類，不做開圖探索；日常交給主人的 MAA。
+- 主人碰到螢幕一律當不小心，除非他說要用手機。遊戲在獨立螢幕上就是 AI 的。
+- 等待時每 10 秒看一次；畫面在動、截圖抓不到時改用 record_frames 錄影。
+- 手機筆記要短，只記之後有用的。
+- 不要一直建議把工作搬去 Claude Code。要給主人複製的文字放在程式碼框裡。
+
+## 怎麼打一場殘酷（實際做法）
+
+1. `virtual_display create`，再 `launch package:com.gryphline.endfield.gp`。
+2. 標題畫面：點 (1600,700)，等幾秒再點 (1500,750)（duration 200），載入約 45 秒進大世界。
+3. `war_echo action:start stage:斬首蓄勢 difficulty:殘酷 fight_args:{preset:"42羊狼安", model:"int8", charge_break:"combo_ult", health_switch:false, max_s:420}`，每 10 秒看 `war_echo status`。約 80 秒會到「find the start point」。
+4. 找光點：6.15 的光點偵測認不出來（6.16 已修，還沒測）。卡住超過 30 秒就 `war_echo stop`，自己截圖找白色光球（在出生點附近、腰的高度，常跟隊友重疊），推搖桿走過去，出現「触碰」就點它，再手動 `auto_fight action:start`（同樣參數）。
+5. 要錄影就 `record_frames action:start count:1000 interval_ms:150 max_size:720 name:xxx`（實際約 0.17 秒一張）。
+6. 結束：失敗畫面點「离开」(1588,968)；中途撤離 (228,52) 再確認 (1415,736)。打完 `virtual_display close`。
+
+## 終末地按鈕位置（2392x1080 螢幕座標）
+
+- 活動中心 (1740,56)，按 120 ms（60 ms 有時沒反應）→ 左邊「战争回响」(250,554) → 前往 (2040,970)
+- 關卡卡片：斬首蓄勢約 (560,600)、裂地舊創 (1795,600)；再選難度
+- 開始挑戰 (2038,972) → 開始 (2036,974)；關掉關卡說明 (2061,270)
+- 搖桿中心 (395,830)，半徑約 130；鏡頭往右轉：在畫面右半往右拖 600 px 約 90°
+- 「触碰」約 (1551,635)；撤離 (228,52) → 確認 (1415,736)；失敗畫面「离开」(1588,968)
+- 自動戰鬥隊伍：preset「42羊狼安」（隊伍 02 對群）：1 萊萬汀、2 艾爾黛拉（治療）、3 狼衛、4 安塔爾
+
+## 速度
+
+- int8 模型：閒置每張約 0.2 秒，戰鬥中約 0.3 秒（原版 fp32 約 0.9 秒）。int8 + xnnpack 載入會失敗，用 cpu。
+- 同時錄影（0.15 秒一張）時戰鬥模型會慢到每張約 0.33 秒。
+- logd 約吃 37% CPU，但我們的 App 沒寫 log，不是我們造成的。
+
+## 看錄影的方法
+
+- `record_frames` 的 preview 要用 `call_tool`（直接呼叫時參數表沒列新參數）：
+  `call_tool name:record_frames args:{action:"preview", name:"cruel_fast", from:476, count:16, step:3, cols:4, tile:2400}`
+- 回傳的 2400 px 圖會存在本機 /tmp/claude-tool-results/…，可以用 PIL 裁切放大再看（6.15 的 crop 參數沒作用，6.16 改成也收文字 "0.2,0.1,0.5,0.6"）。
+- 先用 step 40 看全場，找到出事的段落再用 step 1~3 細看。看隊員頭像打叉判斷誰什麼時候倒。
+- 錄影只有 App 自己讀得到（/data/data/com.phonemcp/files/frames/），Shizuku 讀不到。手機上現有：cruel_decap_1216（400 ms 一張）、cruel_fast（1000 張）、cruel_fast2（429 張）。
+
+## 殘酷關學到的事（2026-12-16）
+
+- 斬首蓄勢·殘酷兩隻 Boss 都只放蓄力技，蓄力時免疫戰技，攻略說用連攜技 + 終結技打斷。
+- **紅圈（Boss 身上的橘色環）出現後約 1 秒才砸下來**（cruel_fast 第 482 張出現、487~488 張砸下，狼衛在 494 張倒下）。
+- **炸藥 Boss 的跳砸**：先往上飛出畫面，約 0.9 秒後落在角色身上，接著地面裂岩漿、閃電柱、紅色錐形標記（cruel_fast2 第 40~52 張）。
+- 模型的閃避警告（EnemyDodge / EnemyAttackGroundDodge）整場都是 0 張，所以閃避只能靠紅圈的時間點自己判斷。
+- auto_fight 判斷「蓄力」要最近 3 張裡有 2 張看到紅圈，戰鬥中模型每張約 0.3 秒，所以會晚 0.3~0.6 秒才知道。
+- 隊員血量一路偏低：艾爾黛拉的治療技能整場一直被「danger→skill 2」叫出來，還是撐不住；通常狼衛先倒、萊萬汀第二、最後剩安塔爾。
+- 遊戲畫面右上曾出現「閃斷更新會強制掉線」的公告（10:40）。
+
+## 版本紀錄（新到舊）
+
+- **6.16 / 42**（2026-12-16 10:35 打包，sha256 0da00527…，更新包 releases/phone-mcp-6.15-to-6.16.patch，還沒確認安裝）
+  - auto_fight 新參數 `charge_dodge`（預設開）：一看到新的紅圈（1 張就算，距離上次看到超過 1.5 秒才算新的），如果沒有可用的大招能打斷，就馬上往後閃，0.55 秒後再閃一次。狀態和報告多「dodged N」。
+  - war_echo 光點偵測：亮度門檻 235 → 222，另外要求中心 3x3 平均 ≥ 205（光點實際亮度只有約 230）。
+  - record_frames preview 的 crop 也收文字。
+- **6.15 / 41**（2026-12-16 10:16 主人裝好）：war_echo 一進關任務就是「击败」時跳過找光點；preview 加 from / count / cols / tile / step / crop；新 action `red_scan`（找畫面中間突然變多的強紅色，實測被萊萬汀自己的火焰干擾，用處不大）。
+- **6.14 / 40**：war_echo 先點左邊「战争回响」再點「前往」（活動中心預設開在「推荐活动」）、點擊改 120 ms、區域文字辨識、找光點（白點偵測 + 看「触碰」字）；auto_fight 截圖卡頓不中斷（累積 90 秒才停）、`team_size`、隊員倒下偵測（6 秒沒血條就當倒下，輪轉時跳過）。
+- **6.13 / 39**：`charge_break skill|combo_ult`、`async_capture`（背景截圖）、新工具 `war_echo`。
+- **6.12**：int8 模型、閃避與反應時間紀錄。**6.11**：獨立螢幕不搶主畫面焦點（STEAL_TOP_FOCUS_DISABLED）、敵人搜尋。**6.10**：主人關螢幕遊戲照跑。
+
+## 戰績
+
+- 戰爭迴響：三關的普通、困難都過了；殘酷都還沒過。
+- 斬首蓄勢·殘酷：每次都是打倒 1/2 後全滅或撤退（12-15、12-16 共 4 次）。12-16 10:25 那場（6.15）：殺 1 隻、蓄力 10 次、大招打斷 5 次、閃避 0 次，最後全滅。
+
+## 下一步（照順序）
+
+1. 確認 6.16 有沒有裝（查 sha256）。沒裝就問主人要不要裝。
+2. 裝了就照「怎麼打一場殘酷」再打一場並錄影，看 `auto_fight status` 的「dodged N」有沒有在紅圈時閃，錄影對一下閃的時間點對不對（閃太早或太晚就調 chargeDodge 裡的 0.55 秒和「立刻閃」）。
+3. 跳砸閃避：先用 `auto_fight action:detect` 或錄影看 Boss 飛起來時模型認出什麼（敵人框跑到畫面頂端？消失？），再決定用「Boss 飛出上方 → 0.5 秒後往旁邊閃」之類的規則。
+4. 光點：看 6.16 的 war_echo 能不能自己找到；不行就考慮「出生點附近繞小圈，一路看『触碰』字」。
+5. 血量：health_switch 太愛換人（一場約 40 次）所以關了；可以考慮只在當前隊員血很低且有紅圈時換人。
+6. 較遠的：NPU 加速（onnxruntime-android-qnn，要換掉 dx 改 d8 才能用新版 ORT）、學 OpenAI Skydive 讓截圖和動作同時進行、尋路點 1 蘑菇島回程、萊萬汀「熔火」層數。
+
+## 其他記錄在哪
+
+- 專案記憶：channel 記憶的 MEMORY.md（每次更新都有日期）。
+- 手機筆記：手機上的 phone_notes（目前狀態 + 規則 + 操作位置）。
+- 任務卡：「接手手機 MCP：測試 6.13 並打殘酷關」。

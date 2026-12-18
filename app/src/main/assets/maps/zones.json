@@ -1,0 +1,9 @@
+[
+ {"name":"ValleyIV","file":"maps/ValleyIV.png","scale":0.9375},
+ {"name":"Wuling","file":"maps/Wuling.png","scale":1},
+ {"name":"Dung01","file":"maps/Dung01.png","scale":1},
+ {"name":"IndieDg005","file":"maps/IndieDg005.png","scale":1},
+ {"name":"IndieDg007","file":"maps/IndieDg007.png","scale":1},
+ {"name":"IndieDg016","file":"maps/IndieDg016.png","scale":1},
+ {"name":"OMVBase01","file":"maps/OMVBase01.png","scale":1}
+]

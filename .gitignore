@@ -1,0 +1,8 @@
+build/
+*.apk
+*.zip
+debug.keystore
+*.keystore
+*.jks
+.gradle/
+__pycache__/
