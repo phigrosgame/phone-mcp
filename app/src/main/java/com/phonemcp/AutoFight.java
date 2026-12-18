@@ -74,6 +74,8 @@ final class AutoFight {
                         .put("opener", prop("array", "steps done once at the start, before the rotation loops (same words as rotation)"))
                         .put("ult_order", prop("array", "with a rotation: operators whose ultimates go together, e.g. [3,1] = when 1's ultimate is full, "
                                 + "first cast 3's if it is full, then 1's. Ultimates of operators not listed are cast as soon as they are full"))
+                        .put("ult_wait_s", prop("integer", "with a rotation: how long an \"ult N\" step waits for the ultimate before moving on (default 20)"))
+                        .put("combo_wait_s", prop("integer", "with a rotation: how long a \"combo\" step waits for the combo before moving on (default 6)"))
                         .put("on_charge", prop("integer", "with a rotation: use operator N's skill when an enemy charges up (0 = no)"))
                         .put("on_danger", prop("integer", "with a rotation: use operator N's skill when an operator's HP is in danger (0 = no)"))
                         .put("reset_learning", prop("boolean", "forget what was learned about which skills set off combos (e.g. after changing the team)"))
@@ -339,6 +341,7 @@ final class AutoFight {
         String[] opener;
         int[] ultOrder = new int[0];
         int onCharge = 0, onDanger = 0;
+        long ultWaitMs = 20000, comboWaitMs = 6000;
         String[] parsed;
     }
 
@@ -445,6 +448,8 @@ final class AutoFight {
         p.smart = a.optBoolean("smart_skill", true);
         p.resetLearning = a.optBoolean("reset_learning", false);
         p.onCharge = a.optInt("on_charge", 0);
+        p.ultWaitMs = Math.max(1, a.optInt("ult_wait_s", 20)) * 1000L;
+        p.comboWaitMs = Math.max(1, a.optInt("combo_wait_s", 6)) * 1000L;
         p.onDanger = a.optInt("on_danger", 0);  // a preset fills these only when they are 0
         String preset = a.optString("preset", "").trim();
         if (!preset.isEmpty()) {
@@ -1065,7 +1070,7 @@ final class AutoFight {
             } else if ("combo".equals(w[0])) {
                 if (comboNow) {  // the combo itself is pressed by the automatic rule
                     rotNext(now);
-                } else if (el > 6000) {
+                } else if (el > p.comboWaitMs) {
                     log.append("no combo at step ").append(rotIdx + 1).append(inOpener ? " of opener" : "").append("; ");
                     rotNext(now);
                 }
@@ -1076,7 +1081,7 @@ final class AutoFight {
                     an.markUsed("EndSkillFullADB");
                     enqueue(now, END_SKILL + op - 1);
                     rotNext(now);
-                } else if (el > 20000) {
+                } else if (el > p.ultWaitMs) {
                     log.append("ult ").append(op).append(" not full at step ").append(rotIdx + 1).append("; ");
                     rotNext(now);
                 }

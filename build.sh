@@ -113,7 +113,7 @@ if [ -f "$RK/key.pk8" ] && [ -f "$RK/cert.pem" ] && [ -f "$RK/lineage" ]; then
       --lineage "$RK/lineage" --out "$HERE/phone-mcp.apk" "$OUT/aligned.apk"
   else
     # 沒有舊金鑰也能簽：只用新金鑰，靠 lineage 讓 Android 9 以上的手機接受
-    "$BT/apksigner" sign --v4-signing-enabled false --key "$RK/key.pk8" --cert "$RK/cert.pem" \
+    "$BT/apksigner" sign --v1-signing-enabled false --v2-signing-enabled false --v4-signing-enabled false --key "$RK/key.pk8" --cert "$RK/cert.pem" \
       --lineage "$RK/lineage" --out "$HERE/phone-mcp.apk" "$OUT/aligned.apk"
   fi
 else
