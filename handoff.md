@@ -17,7 +17,7 @@
 ## 檔案在哪
 
 - 專案資料夾：`/mnt/project-files/phone-mcp/`
-- GitHub 私人存取庫：https://github.com/phigrosgame/phone-mcp （原始碼、模型、patch、這份交接；不含 APK、build/、簽章檔 debug.keystore，簽章檔只在專案資料夾）。專案資料夾 /mnt/project-files 是「程式」這個頻道所有任務共用的，新開的任務也讀得到；別讓 build.sh 找不到 debug.keystore，它會自己生一把新的，簽出來的版本手機會拒絕更新。改完程式記得 commit + push。
+- GitHub 私人存取庫：https://github.com/phigrosgame/phone-mcp （原始碼、模型、各版 APK 與 patch、build/ 中間檔、這份交接；只有簽章檔 debug.keystore 沒放，系統不讓它離開專案資料夾）。專案資料夾 /mnt/project-files 是「程式」這個頻道所有任務共用的，新開的任務也讀得到；別讓 build.sh 找不到 debug.keystore，它會自己生一把新的，簽出來的版本手機會拒絕更新。改完程式記得 commit + push。
 - 原始碼：`app/src/main/java/com/phonemcp/`
   - AutoFight.java 自動戰鬥、WarEcho.java 戰爭回響自動進關、MoreTools.java（record_frames 錄影 / 預覽 / red_scan）、ShellVd.java 獨立螢幕、ShellService.java 注入觸控、McpServer.java、NavMesh / NavTools 尋路、Ocr、Nn
 - 模型：`app/src/main/assets/models/autofightv13.onnx`（原版 38 MB）、`autofightv13_int8.onnx`（量化版 10 MB，戰鬥都用這個）
