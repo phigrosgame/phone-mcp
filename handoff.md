@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-- 手機上裝著 **6.17（versionCode 43，sha256 147effec…）**（12-19 00:03 查過）。**6.18（versionCode 44）已打包，patch 在 releases/phone-mcp-6.17-to-6.18.patch，等主人安裝**：auto_fight 加 `ult_wait_s`、`combo_wait_s`（輪替裡大招／連攜最多等幾秒，預設 20／6）。這版沒有舊 debug.keystore，build.sh 改成只用新金鑰 v3 簽（v1/v2 關掉），沒實測能不能從 6.17 更新。
+- 手機上裝著 **6.18（versionCode 44）**（12-19 00:29 確認）。**6.19（versionCode 45）已打包，patch：releases/phone-mcp-6.18-to-6.19.patch（309 KB），等主人安裝**：auto_fight「fight over」誤判修正（Boss 戰時 EnemyBossHealth 在畫面就不算結束，且要連續 4 秒才算）。6.18 的 `ult_wait_s`／`combo_wait_s` 已在手機上，還沒實測。
 - 目標：戰爭回響「斬首蓄勢·殘酷」還沒過（最好成績 2 隻 Boss 打掉 1 隻）。6.16 加了紅圈閃避，**還沒實測**。
 - 22:09 時 MCP 連線是斷的（連接器回 404），要請主人重開 Termux 的 `~/mcp.sh` 和 App 的服務。
 

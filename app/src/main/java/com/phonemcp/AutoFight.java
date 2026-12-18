@@ -269,6 +269,7 @@ final class AutoFight {
         boolean accumulating(boolean unused) { return inFrames("EnemyAccumulatingPower", 3, unused, null); }
         boolean comboActive() { return inFrames("CharacterComboActive", 1, false, null); }
         boolean level() { return inFrames("CharacterLevel", 5, false, null); }
+        boolean boss() { return inDuration("EnemyBossHealth", 3000, null); }
 
         boolean dodgeCompat() {
             if (frames.isEmpty()) return false;
@@ -1118,7 +1119,7 @@ final class AutoFight {
         String run() throws Exception {
             long start = System.currentTimeMillis(), end = start + p.maxS * 1000L;
             Presence.setAiStatus("working", "自動戰鬥中");
-            long pauseStart = 0, noLockStart = 0, lastLockAttempt = 0, lastReassert = start, lastCap = 0;
+            long overSince = 0, pauseStart = 0, noLockStart = 0, lastLockAttempt = 0, lastReassert = start, lastCap = 0;
             int noLockFrames = 0;
             int lockStage = -1;
             boolean firstNoLock = true;
@@ -1163,10 +1164,14 @@ final class AutoFight {
                     }
                     pauseStart = 0;
                     List<Integer> comboFull = an.comboFull();
-                    if (an.level() && !an.target() && !an.facingLeft() && !an.facingRight() && !an.facingBack() && comboFull.isEmpty()) {
-                        why = "fight over";
-                        break;
-                    }
+                    if (an.level() && !an.target() && !an.facingLeft() && !an.facingRight() && !an.facingBack() && comboFull.isEmpty() && !an.boss()) {
+                        // a boss fight can show this for a moment (an operator goes down, the target is lost): only a steady 4 s is the end
+                        if (overSince == 0) overSince = now;
+                        if (now - overSince >= 4000) {
+                            why = "fight over";
+                            break;
+                        }
+                    } else overSince = 0;
                     List<Integer> hn = an.healthNormal(), hd = an.healthDanger();
                     if (count == -1) {
                         count = p.teamSize > 0 ? p.teamSize : Math.max(hn.size() + hd.size(), comboFull.size());
