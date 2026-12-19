@@ -53,9 +53,10 @@ final class AutoFight {
                         .put("break_power", prop("boolean", "use a skill when an enemy charges up (default true)"))
                         .put("charge_dodge", prop("boolean", "when an enemy starts a charge-up (red circle) and no ultimate is ready to break it: "
                                 + "dodge backwards twice, about when the charged attack lands (default true)"))
-                        .put("color_dodge", prop("boolean", "dodge by colour (default true): for bosses whose attacks the screen model cannot see (聂菲斯 pink slash walls / beams): "
+                        .put("color_dodge", prop("boolean", "dodge by colour (default true): for bosses whose attacks the screen model cannot see (聂菲斯 pink slash walls / beams): a wide wall gets a 息壤 high jump + plunge, a narrow one a dodge. "
                                 + "when the pink-red share of the middle of the screen jumps up, high-jump if it is a wide wall, else dodge"))
-                        .put("chase", prop("boolean", "when the boss health bar is on screen but nothing can be locked (a boss flying far away, 聂菲斯): run forward in short steps and try to lock again, instead of only turning on the spot (default true)"))
+                        .put("chase", prop("boolean", "when the boss health bar is on screen but nothing can be locked (a boss flying far away, 聂菲斯): run in short steps towards it (the screen arrow when it is off screen, else forward) and try to lock again, instead of only turning on the spot (default true)"))
+                        .put("plunge_every_s", prop("number", "while a boss health bar is up, every this many seconds: high jump with the 息壤 button and plunge (下落攻擊), which calls lightning that breaks a boss charge-up in the air (聂菲斯: 'needs a 息壤 jump, then a plunge attack'). 0 = off (default 0; try 4 for 聂菲斯)"))
                         .put("pink_rise", prop("number", "color_dodge: how much the pink share must rise between two frames to count (default 0.010)"))
                         .put("pink_min", prop("number", "color_dodge: the pink share must also be at least this (default 0.018)"))
                         .put("charge_break", prop("string", "how to break an enemy charge-up (red circle): skill (battle skill, default) | "
@@ -341,7 +342,7 @@ final class AutoFight {
     // ------------------------------------------------------------------ actions (resource_adb AutoFight/Action.json)
 
     static final int ATTACK = 0, COMBO = 1, SKILL = 2, END_SKILL = 6, LOCK = 10, DODGE = 11, SLEEP = 12, SWITCH = 13,
-            BACK = 17, FORWARD = 18, LEFT = 19, RIGHT = 20, REASSERT = 21, JUMP = 22;
+            BACK = 17, FORWARD = 18, LEFT = 19, RIGHT = 20, REASSERT = 21, JUMP = 22, PLUNGE = 23;
 
     static final class Act {
         final long at;
@@ -362,6 +363,7 @@ final class AutoFight {
         boolean chargeDodge = true;
         boolean colorDodge = true;
         double pinkRise = 0.010, pinkMin = 0.018;
+        double plungeEveryS = 0;
         boolean chase = true;
         boolean asyncCapture = true;
         int reserve = 0, startOperator = 0, maxS = 180, inset = -1, intervalMs = 0, teamSize = 0;
@@ -467,6 +469,7 @@ final class AutoFight {
         p.chargeDodge = a.optBoolean("charge_dodge", true);
         p.colorDodge = a.optBoolean("color_dodge", true);
         p.pinkRise = a.optDouble("pink_rise", 0.010);
+        p.plungeEveryS = Math.max(0, a.optDouble("plunge_every_s", 0));
         p.chase = a.optBoolean("chase", true);
         p.pinkMin = a.optDouble("pink_min", 0.018);
         if (!p.chargeBreak.equals("skill") && !p.chargeBreak.equals("combo_ult"))
@@ -577,8 +580,8 @@ final class AutoFight {
         long frameAt;            // when the frame now being acted on was captured
         int warnFrames, dodges;
         float pinkNow, wideNow, pinkPrev;
-        long lastPinkAt, lastChaseAt;
-        int chases;
+        long lastPinkAt, lastChaseAt, lastPlungeAt;
+        int chases, plunges;
         int pinkJumps, pinkDodges;
         long reactSum, reactMax;
         long lastWarnFrameAt;
@@ -820,7 +823,9 @@ final class AutoFight {
 
         /** The boss' health bar is up but it cannot be locked (flying far away): run forward a little, then try to lock. */
         void chaseStep() throws Exception {
-            walk(0, 1100);
+            // run towards the boss: the screen arrow says where it is when it is off screen
+            boolean fb = an.facingBack(), fl = an.facingLeft(), fr = an.facingRight();
+            walk(fb ? 180 : fl ? -90 : fr ? 90 : 0, 1100);
             if (tryLock()) {
                 lastLockedAt = System.currentTimeMillis();
                 log.append("chase: locked; ");
@@ -885,7 +890,14 @@ final class AutoFight {
                         reactMax = Math.max(reactMax, r);
                     }
                 }
-                else if (a == JUMP) tap(1165, 475, 'R');
+                else if (a == JUMP) tap(1175, 277, 'R');   // 息壤 high-jump button (yellow ring, right side above the jump button)
+                else if (a == PLUNGE) {
+                    plunges++;
+                    if (attackHeld) {
+                        attackUp();
+                        attackDown();
+                    } else tap(1051, 554, 'R');
+                }
                 else if (a == SLEEP) Thread.sleep(1000);
                 else if (a >= SWITCH && a < SWITCH + 4) {
                     log.append("switch to ").append(a - SWITCH + 1).append("; ");
@@ -1206,7 +1218,7 @@ final class AutoFight {
                     lastCap = System.currentTimeMillis();
                     if (!capture()) continue;
                     if (frames % 20 == 0) last = String.format(Locale.US, "fighting: %d frames (screen %d, resize %d, model %d ms each; %s), "
-                            + "%d warning frames, %d dodges, %d charge-ups (%d dodged), colour: %d jumps %d dodges (pink %.3f wide %.2f), chase %d. %s", frames, capMs / frames, prepMs / frames, detMs / frames, modelName, warnFrames, dodges, charges, chargeDodges, pinkJumps, pinkDodges, pinkNow, wideNow, chases, log);
+                            + "%d warning frames, %d dodges, %d charge-ups (%d dodged), colour: %d jumps %d dodges (pink %.3f wide %.2f), chase %d, plunges %d. %s", frames, capMs / frames, prepMs / frames, detMs / frames, modelName, warnFrames, dodges, charges, chargeDodges, pinkJumps, pinkDodges, pinkNow, wideNow, chases, plunges, log);
                     now = System.currentTimeMillis();
                     int sel = an.select();
                     if (sel == 0) { // not in the fight HUD (ultimate animation, menu, result screen)
@@ -1245,6 +1257,12 @@ final class AutoFight {
                         enqueue(now, DODGE);
                     }
 
+                    if (p.plungeEveryS > 0 && an.boss() && now - lastPlungeAt >= (long) (p.plungeEveryS * 1000)
+                            && now - lastPinkAt >= 1500) {
+                        lastPlungeAt = now;
+                        enqueue(now, JUMP);
+                        enqueue(now + 450, PLUNGE);
+                    }
                     if (p.colorDodge) {
                         float rise = pinkNow - pinkPrev;
                         pinkPrev = pinkNow;
@@ -1254,6 +1272,7 @@ final class AutoFight {
                             if (wideNow >= 0.55f) {
                                 pinkJumps++;
                                 enqueue(now, JUMP);
+                                enqueue(now + 450, PLUNGE);
                             } else {
                                 pinkDodges++;
                                 enqueue(now, DODGE);
@@ -1411,9 +1430,10 @@ final class AutoFight {
             int fr = Math.max(1, frames);
             return String.format(Locale.US, "%s after %d s, %d frames (%.1f per s; each: screen %d ms, resize %d ms, model %d ms; %s). "
                             + "dodge warnings in %d frames, %d dodges, reaction from the warning frame avg %d ms, max %d ms. "
-                            + "enemy charge-ups %d, broken with an ultimate %d, dodged %d. %s",
+                            + "enemy charge-ups %d, broken with an ultimate %d, dodged %d. colour: %d jumps %d dodges; chase %d; plunges %d. %s",
                     why, secs, frames, frames * 1000.0 / Math.max(1, System.currentTimeMillis() - start), capMs / fr, prepMs / fr, detMs / fr,
-                    modelName, warnFrames, dodges, dodges > 0 ? reactSum / dodges : 0, reactMax, charges, chargeUlts, chargeDodges, log);
+                    modelName, warnFrames, dodges, dodges > 0 ? reactSum / dodges : 0, reactMax, charges, chargeUlts, chargeDodges,
+                    pinkJumps, pinkDodges, chases, plunges, log);
         }
     }
 }

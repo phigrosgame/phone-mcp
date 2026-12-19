@@ -172,3 +172,13 @@
 - 6.21 color_dodge 實測（聂菲斯 I，兩次，錄影 nephis_cd1／cd2）：會觸發（約 100 秒 15 閃 1 跳），pink_min 降到 0.008 也只多閃不多跳；但 Boss 血量沒掉、約 70 秒倒人。瓶頸是 Boss 飛遠鎖不到（"search: none"），不是閃避。
 - 6.22（versionCode 48）：新增 `chase`（預設開）：Boss 血條在畫面上但 2.5 秒鎖不到時，每 1.5 秒往前跑 1.1 秒再試鎖定；status 多 `chase N`。尚未實測。補丁 releases/phone-mcp-6.21-to-6.22.patch（309 KB，已驗證手機 APK sha 相符）。
 - 下一步：裝 6.22 後在聂菲斯 I 測 chase（auto_fight 參數同前，必要時 chase:false 對照）；若還是打不到，考慮 Boss 在空中時用跳躍／下落攻擊或打斷角戰技。
+
+## 12/19 下午：6.22 實測與 6.23（息壤高跳＋下落攻擊）
+- 6.22 chase 實測（聂菲斯 I，錄影 nephis_chase1）：chase 約 30 次，會跑近 Boss，但 Boss 血條沒動、約 2 分半全滅。chase 只會往鏡頭前方跑，Boss 在側面或背後時越跑越遠。
+- 遊戲內「敵方情報」寫明聂菲斯兩招：(1) 無法閃避的超域能量波 → 要用「息壤支援」躍到空中躲；(2) 飛到高空蓄力 → 息壤跳起後用「下落攻擊」召喚閃電打斷。失敗畫面提示：「用便攜工具鍵的躍起能力，進行下落攻擊可以打斷蓄力」。
+- 息壤高跳鍵＝右側技能上方的黃圈圓鈕（螢幕 2130,415；版面座標 1175,277 'R'）。冷卻約 3 秒（灰底倒數），好了變黃色並閃一圈大黃圈（只是「冷卻好了」的動畫，不是提示）。6.21 的 JUMP 點的是普通跳躍鍵 (2114,712)，按錯鍵了。
+- 手動測（nephis_hj2）：auto_fight 跑著、另用 shell 每 3.6 秒點高跳鍵，會看到落雷打在 Boss 身上，但這場仍全滅、Boss 血條看不出掉。
+- 6.23（versionCode 49）：JUMP 改點息壤高跳鍵，並在 0.45 秒後補一次攻擊（PLUNGE＝下落攻擊）；新參數 `plunge_every_s`（預設 0 關；聂菲斯建議 4）：Boss 血條在畫面上時每 N 秒高跳＋下落；chase 會照畫面邊緣箭頭（左／右／後）跑向 Boss；status 與報告多 `plunges N`。尚未實測。
+- 打包注意：這個容器的 zlib 壓縮結果和上一版不同，tools/release.sh 做出 40 MB 的補丁。解法：build.sh 後跑 `bash tools/repack-sign.sh 6.22`（拿舊 APK 只換掉內容有變的檔案，再對齊、用 release-key 簽），再跑 `bash tools/release.sh 6.22`，補丁就回到約 309 KB。release-key/ 從專案資料夾 /mnt/project-files/phone-mcp/release-key/ 複製過來即可（和 repo 的 cert.pem 相同）。
+- 補丁：releases/phone-mcp-6.22-to-6.23.patch（309 KB），6.23 APK sha256 597771a4…。
+- 隊伍可能本身輸出不夠：活動「累計對聂菲斯造成 100 萬傷害」目前只有約 5 萬，畫面上單次傷害多半幾十到幾百。攻略說要先打斷紅圈再疊失衡，失衡滿時全員開大。
