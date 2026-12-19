@@ -19,6 +19,8 @@ final class WarEcho {
 
     static volatile boolean running, stopFlag;
     static volatile String last = "not run yet";
+    /** the run in progress, so status can show its log live (6.28) */
+    static volatile Run cur;
 
     static boolean handles(String n) {
         return "war_echo".equals(n);
@@ -64,7 +66,12 @@ final class WarEcho {
         final PhoneService svc = PhoneService.instance;
         if (svc == null) return McpServer.errorResult("accessibility service is off");
         String act = a.optString("action", "status");
-        if ("status".equals(act)) return text((running ? "running. " : "") + last);
+        if ("status".equals(act)) {
+            Run c = cur;
+            if (running && c != null) return text(String.format(Locale.US, "running. %.0f s: %s. log: %s",
+                    (System.currentTimeMillis() - c.t0) / 1000.0, c.step, c.log));
+            return text((running ? "running. " : "") + last);
+        }
         if ("stop".equals(act)) {
             stopFlag = true;
             if (AutoFight.running) AutoFight.stopFlag = true;
@@ -142,6 +149,14 @@ final class WarEcho {
         Run(PhoneService svc, ScriptTools b) {
             this.svc = svc;
             this.b = b;
+            cur = this;
+        }
+
+        /** a log line with the second it happened (6.28) */
+        void note(String s) {
+            synchronized (log) {
+                log.append(String.format(Locale.US, "[%.1f] ", (System.currentTimeMillis() - t0) / 1000.0)).append(s);
+            }
         }
 
         void say(String s) {
@@ -282,7 +297,7 @@ final class WarEcho {
                     check();
                     if (promptBar(svc.scripts.screen())) {
                         barSeen = true;
-                        log.append("prompt bar while walking; ");
+                        note("prompt bar while walking; ");
                         break;
                     }
                     Thread.sleep(20);
@@ -301,13 +316,12 @@ final class WarEcho {
                 Ocr.Text t = touchPrompt();
                 if (t != null) return touchAndCheck(t);
                 if (promptBar(svc.scripts.screen())) {
-                    log.append("tap prompt bar (OCR missed); ");
+                    note("tap prompt bar (OCR missed); ");
                     tapRef((int) (2392 * 0.69), (int) (1080 * 0.59));
-                    Thread.sleep(1500);
-                    return !objectiveTouch();
+                    return touchedCheck();
                 }
                 if (!seenWalking) return false;
-                log.append("walked past the prompt, step back; ");
+                note("walked past the prompt, step back; ");
                 stick(180, 160);
                 if (barSeen) seenWalking = true;
             }
@@ -391,10 +405,26 @@ final class WarEcho {
         /** bright pixels of the last glow found by orb() (on a 320-wide copy of the screen) */
         int orbR;
 
+        /** 6.28: after the tap the objective text can still read 触摸光点 for a few seconds while the stage
+         *  starts (ENDFIELD banner), which made it think the touch failed and walk on. Wait up to ~7 s for the
+         *  objective to change, or for the fight's 击败 objective. */
         boolean touchAndCheck(Ocr.Text t) throws Exception {
             tapAt(t);
-            Thread.sleep(1500);
-            return !objectiveTouch();
+            note("tapped 触碰; ");
+            return touchedCheck();
+        }
+
+        boolean touchedCheck() throws Exception {
+            for (int i = 0; i < 5; i++) {
+                Thread.sleep(1200);
+                if (!objectiveTouch()) {
+                    note("objective changed: touched; ");
+                    return true;
+                }
+                if (find("击败") != null || find("敌方") != null) return true;
+            }
+            note("objective still 触摸光点 after the tap; ");
+            return false;
         }
 
         /** Find the light point and touch it: look around for the glow, walk to it in short pushes, and fall back to
@@ -405,7 +435,7 @@ final class WarEcho {
                 lookPart(0.0, 0.33, 0.36, 0.48);
                 if (find("触摸") != null || find("光点") != null) break;
                 if (find("击败") != null || find("敌方") != null) {
-                    log.append("no light point this time (fight already on); ");
+                    note("no light point this time (fight already on); ");
                     return true;
                 }
                 Thread.sleep(600);
@@ -419,25 +449,25 @@ final class WarEcho {
                     turn(45);
                     continue;
                 }
-                log.append(String.format(Locale.US, "glow at %.2f; ", x));
+                note(String.format(Locale.US, "glow at %.2f; ", x));
                 for (int k = 0; k < 10 && walks < 30; k++) {
                     double off = x - 0.5;
                     if (Math.abs(off) > 0.07) turn(off * 80);
                     // close to the light (low on the screen): short pushes, so we don't run past it
                     stick(0, orbY > 0.72 ? 220 : orbY > 0.58 ? 300 : 420);
-                    log.append(String.format(Locale.US, "step (%.2f,%.2f); ", x, orbY));
+                    note(String.format(Locale.US, "step (%.2f,%.2f); ", x, orbY));
                     walks++;
                     if (tryTouch()) return true;
                     double px = x, py = orbY;
                     x = orb();
                     if (!Double.isNaN(x)) {
-                        log.append(String.format(Locale.US, "size %d; ", orbR));
+                        note(String.format(Locale.US, "size %d; ", orbR));
                         continue;
                     }
                     // the glow was low and in the middle, and now it is gone: the player's body covers it, so we
                     // are on it (owner 12-19). Don't turn away: inch forward, then back, checking for the prompt.
                     if (py > 0.55 && Math.abs(px - 0.5) < 0.15) {
-                        log.append("glow hidden by the body: inch; ");
+                        note("glow hidden by the body: inch; ");
                         for (int j = 0; j < 3; j++) {
                             stick(0, 150);
                             if (tryTouch()) return true;
@@ -488,7 +518,7 @@ final class WarEcho {
         void tapText(String key, double x0, double x1, long ms) throws Exception {
             say("tap " + key);
             tapAt(need(key, x0, x1, ms));
-            log.append(key).append("; ");
+            note(key + "; ");
             Thread.sleep(900);
         }
 
@@ -510,13 +540,13 @@ final class WarEcho {
                                 c = waitForPart("活动中心", 0, 0, 0.3, 0.12, 5000);
                             }
                             if (c == null) throw new Exception("the event center didn't open");
-                            log.append("event center; ");
+                            note("event center; ");
                             Thread.sleep(600);
                             look();
                         }
                         say("pick 战争回响 in the event list");
                         tapAt(need("战争回响", 0, 0.3, 8000));
-                        log.append("战争回响; ");
+                        note("战争回响; ");
                         need("战争回响", 0.6, 1.01, 8000);
                     }
                     tapText("前往", 0.7, 1.01, 8000);
@@ -535,7 +565,7 @@ final class WarEcho {
                     look();
                     if (find("关卡说明") != null) {
                         tapRef(2061, 270);
-                        log.append("closed the stage notes; ");
+                        note("closed the stage notes; ");
                         Thread.sleep(1000);
                         continue;
                     }
@@ -546,10 +576,10 @@ final class WarEcho {
                 Thread.sleep(800);
                 say("find the start point (light point)");
                 if (!findStart()) throw new Exception("couldn't find the light point to touch");
-                log.append("touched the start point; ");
+                note("touched the start point; ");
                 Thread.sleep(1500);
             } else {
-                log.append("already in the stage; ");
+                note("already in the stage; ");
             }
             if (!fight) return "in the stage. " + log;
             check();
