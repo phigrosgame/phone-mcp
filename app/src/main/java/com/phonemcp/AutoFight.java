@@ -566,7 +566,9 @@ final class AutoFight {
         p.breakPower = a.optBoolean("break_power", true);
         p.chargeBreak = a.optString("charge_break", "skill");
         p.chargeDodge = a.optBoolean("charge_dodge", true);
-        p.colorDodge = a.optBoolean("color_dodge", true);
+        // 6.30: off unless the 息壤 plunge is on (聂菲斯): in 狩獵 every one of 28 dodges came from purple effects,
+        // and a dodge during 萊萬汀's skill or an ultimate throws away her 熔火 (owner 12-19)
+        p.colorDodge = a.optBoolean("color_dodge", a.optDouble("plunge_every_s", 0) > 0);
         p.pinkRise = a.optDouble("pink_rise", 0.010);
         p.plungeEveryS = Math.max(0, a.optDouble("plunge_every_s", 0));
         p.chase = a.optBoolean("chase", true);
@@ -676,6 +678,8 @@ final class AutoFight {
         Analyzer an;
         final ArrayList<Act> queue = new ArrayList<Act>();
         long lastDodgeAt;
+        /** 6.30: no dodge until then: 萊萬汀's skill (a dodge cancels her 熔火) and any ultimate (owner: just attack) */
+        long noDodgeUntil;
         boolean attackHeld;
         final StringBuilder log = new StringBuilder();
         int frames;
@@ -1041,11 +1045,18 @@ final class AutoFight {
                 flog("DO " + actName(a));
                 if (a == ATTACK) tap(1051, 554, 'R');
                 else if (a == COMBO) tap(874, 423, 'R');
-                else if (a >= SKILL && a < SKILL + 4) tap(SKILL_BTN[a - SKILL][0], SKILL_BTN[a - SKILL][1], 'R');
+                else if (a >= SKILL && a < SKILL + 4) {
+                    tap(SKILL_BTN[a - SKILL][0], SKILL_BTN[a - SKILL][1], 'R');
+                    if (a == SKILL) noDodgeUntil = Math.max(noDodgeUntil, System.currentTimeMillis() + 2500);
+                }
                 else if (a >= END_SKILL && a < END_SKILL + 4) {
+                    noDodgeUntil = Math.max(noDodgeUntil, System.currentTimeMillis() + 4000);
                     int[] q = L.pt(SKILL_BTN[a - END_SKILL][0], SKILL_BTN[a - END_SKILL][1], 'R');
                     b.callTool("long_press", new JSONObject().put("x", q[0]).put("y", q[1]).put("duration_ms", 1500));
                 } else if (a == LOCK) tap(817, 648, 'R');
+                else if (a == DODGE && System.currentTimeMillis() < noDodgeUntil) {
+                    flog("WHY skip dodge: 萊萬汀 skill or an ultimate is going");
+                }
                 else if (a == DODGE) {
                     tap(1169, 625, 'R');
                     dodges++;
