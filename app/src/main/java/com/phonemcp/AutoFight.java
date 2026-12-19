@@ -53,6 +53,10 @@ final class AutoFight {
                         .put("break_power", prop("boolean", "use a skill when an enemy charges up (default true)"))
                         .put("charge_dodge", prop("boolean", "when an enemy starts a charge-up (red circle) and no ultimate is ready to break it: "
                                 + "dodge backwards twice, about when the charged attack lands (default true)"))
+                        .put("color_dodge", prop("boolean", "dodge by colour (default true): for bosses whose attacks the screen model cannot see (聂菲斯 pink slash walls / beams): "
+                                + "when the pink-red share of the middle of the screen jumps up, high-jump if it is a wide wall, else dodge"))
+                        .put("pink_rise", prop("number", "color_dodge: how much the pink share must rise between two frames to count (default 0.010)"))
+                        .put("pink_min", prop("number", "color_dodge: the pink share must also be at least this (default 0.018)"))
                         .put("charge_break", prop("string", "how to break an enemy charge-up (red circle): skill (battle skill, default) | "
                                 + "combo_ult (for stages where charging enemies are immune to battle skills, like 斬首蓄勢: keep ultimates for "
                                 + "charge-ups, interrupt with combo + ultimate, and hold battle skills until the charge is over)"))
@@ -192,6 +196,28 @@ final class AutoFight {
         return out;
     }
 
+    /** Share of strongly pink / red pixels in the middle of the screen (grid sample), and how wide a band they make
+     *  (share of grid columns that have some). Boss slash walls and beams of 聂菲斯 are pink-red on a green floor. */
+    static float[] pinkShare(Img f) {
+        int x0 = f.w / 10, x1 = f.w * 9 / 10, y0 = f.h / 4, y1 = f.h * 3 / 4, step = Math.max(4, f.h / 135);
+        int n = 0, hit = 0, cols = 0, colHit = 0;
+        for (int x = x0; x < x1; x += step) {
+            int c = 0;
+            for (int y = y0; y < y1; y += step) {
+                int p = f.px[y * f.w + x];
+                int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+                n++;
+                if (r > 190 && r - g > 100 && r - b > 20 && b < 210 && g < 150) {
+                    hit++;
+                    c++;
+                }
+            }
+            cols++;
+            if (c >= 3) colHit++;
+        }
+        return new float[]{n == 0 ? 0 : (float) hit / n, cols == 0 ? 0 : (float) colHit / cols};
+    }
+
     // ------------------------------------------------------------------ screen analysis (screenanalyzer.go)
 
     static final class Analyzer {
@@ -314,7 +340,7 @@ final class AutoFight {
     // ------------------------------------------------------------------ actions (resource_adb AutoFight/Action.json)
 
     static final int ATTACK = 0, COMBO = 1, SKILL = 2, END_SKILL = 6, LOCK = 10, DODGE = 11, SLEEP = 12, SWITCH = 13,
-            BACK = 17, FORWARD = 18, LEFT = 19, RIGHT = 20, REASSERT = 21;
+            BACK = 17, FORWARD = 18, LEFT = 19, RIGHT = 20, REASSERT = 21, JUMP = 22;
 
     static final class Act {
         final long at;
@@ -333,6 +359,8 @@ final class AutoFight {
                 healthSwitch = true, breakPower = true, search = true;
         String chargeBreak = "skill";
         boolean chargeDodge = true;
+        boolean colorDodge = true;
+        double pinkRise = 0.010, pinkMin = 0.018;
         boolean asyncCapture = true;
         int reserve = 0, startOperator = 0, maxS = 180, inset = -1, intervalMs = 0, teamSize = 0;
         String[] modes = {"cycle", "cycle", "cycle", "cycle"};
@@ -435,6 +463,9 @@ final class AutoFight {
         p.breakPower = a.optBoolean("break_power", true);
         p.chargeBreak = a.optString("charge_break", "skill");
         p.chargeDodge = a.optBoolean("charge_dodge", true);
+        p.colorDodge = a.optBoolean("color_dodge", true);
+        p.pinkRise = a.optDouble("pink_rise", 0.010);
+        p.pinkMin = a.optDouble("pink_min", 0.018);
         if (!p.chargeBreak.equals("skill") && !p.chargeBreak.equals("combo_ult"))
             return McpServer.errorResult("charge_break must be skill or combo_ult");
         p.reserve = a.optInt("reserve_skill", 0);
@@ -542,6 +573,9 @@ final class AutoFight {
         long detMs, capMs, prepMs;
         long frameAt;            // when the frame now being acted on was captured
         int warnFrames, dodges;
+        float pinkNow, wideNow, pinkPrev;
+        long lastPinkAt;
+        int pinkJumps, pinkDodges;
         long reactSum, reactMax;
         long lastWarnFrameAt;
         int searches;
@@ -571,6 +605,7 @@ final class AutoFight {
             long seq, at, t, cap, prep, det;
             int w, h;
             List<D> ds;
+            float pink, wide;
         }
 
         final Object shotLock = new Object();
@@ -608,6 +643,9 @@ final class AutoFight {
                             s.w = f.w;
                             s.h = f.h;
                             s.ds = ds;
+                            float[] pk = pinkShare(f);
+                            s.pink = pk[0];
+                            s.wide = pk[1];
                             synchronized (shotLock) {
                                 shot = s;
                                 shotLock.notifyAll();
@@ -684,6 +722,8 @@ final class AutoFight {
                     if (an == null) an = new Analyzer(L);
                 }
                 an.add(s.t, s.ds);
+                pinkNow = s.pink;
+                wideNow = s.wide;
                 frames++;
                 detMs += s.det;
                 capMs += s.cap;
@@ -700,6 +740,9 @@ final class AutoFight {
             }
             List<D> ds = detect(m, f, L, 0.3f);
             an.add(System.currentTimeMillis(), ds);
+            float[] pk2 = pinkShare(f);
+            pinkNow = pk2[0];
+            wideNow = pk2[1];
             frames++;
             detMs += m.lastMs;
             capMs += c1 - c0;
@@ -829,6 +872,7 @@ final class AutoFight {
                         reactMax = Math.max(reactMax, r);
                     }
                 }
+                else if (a == JUMP) tap(1165, 475, 'R');
                 else if (a == SLEEP) Thread.sleep(1000);
                 else if (a >= SWITCH && a < SWITCH + 4) {
                     log.append("switch to ").append(a - SWITCH + 1).append("; ");
@@ -1149,7 +1193,7 @@ final class AutoFight {
                     lastCap = System.currentTimeMillis();
                     if (!capture()) continue;
                     if (frames % 20 == 0) last = String.format(Locale.US, "fighting: %d frames (screen %d, resize %d, model %d ms each; %s), "
-                            + "%d warning frames, %d dodges, %d charge-ups (%d dodged). %s", frames, capMs / frames, prepMs / frames, detMs / frames, modelName, warnFrames, dodges, charges, chargeDodges, log);
+                            + "%d warning frames, %d dodges, %d charge-ups (%d dodged), colour: %d jumps %d dodges (pink %.3f wide %.2f). %s", frames, capMs / frames, prepMs / frames, detMs / frames, modelName, warnFrames, dodges, charges, chargeDodges, pinkJumps, pinkDodges, pinkNow, wideNow, log);
                     now = System.currentTimeMillis();
                     int sel = an.select();
                     if (sel == 0) { // not in the fight HUD (ultimate animation, menu, result screen)
@@ -1186,6 +1230,22 @@ final class AutoFight {
                         warnFrames++;
                         lastWarnFrameAt = frameAt;
                         enqueue(now, DODGE);
+                    }
+
+                    if (p.colorDodge) {
+                        float rise = pinkNow - pinkPrev;
+                        pinkPrev = pinkNow;
+                        if (pinkNow >= p.pinkMin && rise >= p.pinkRise && now - lastPinkAt >= 700) {
+                            lastPinkAt = now;
+                            lastWarnFrameAt = frameAt;
+                            if (wideNow >= 0.55f) {
+                                pinkJumps++;
+                                enqueue(now, JUMP);
+                            } else {
+                                pinkDodges++;
+                                enqueue(now, DODGE);
+                            }
+                        }
                     }
 
                     if (p.lock) {

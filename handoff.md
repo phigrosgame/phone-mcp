@@ -159,3 +159,11 @@
 - 其他待辦：陣列建設：旧伤弥合、幸運蘿蔔其餘游樂挑戰（要真人對局，主人已允許）、驗證 6.19 的「戰鬥結束」誤判修正、驗證 6.20 auto_interact。
 - 主人授權：真人對局、改程式都可以，不用再問；仍守遊戲規則（不花錢、不抽卡、不碰付費通行證、不用 ×2 理智、不接受條款）與 MaaEnd/MAA 時段。
 - 遊戲目前停在旧水坝大壩頂層（主畫面或獨立螢幕，先 get_screen_info / virtual_display 確認）。
+
+## 12/19 下午：6.21（color_dodge，給聂菲斯這類模型看不到的招式）
+- 起因：auto_fight 打聂菲斯 I 兩次都輸（0 次閃避）。Boss 大多在空中遠處，招式是粉紅地面線／光束、整面粉紅牆、扇形斬波，YOLO 模型沒有這些標籤。
+- 攻略重點：「躲三跳四，空中必斷，失衡開大」。三連斬前兩道可側閃，第三道高牆要跳；空中蓄力要用戰技或下落攻擊打斷；龍階段看地面紅圈要高跳。
+- 6.21 改動（AutoFight.java）：新增 `pinkShare()`，每幀取畫面中央帶的粉紅／紅色像素比例與橫向覆蓋率；比例比上一幀突增（`pink_rise` 預設 0.010，且 `pink_min` 預設 0.018），寬度覆蓋 ≥55% 判定為牆 → 新動作 JUMP（點跳躍鈕，版面座標 1165,475 'R'），否則 DODGE。冷卻 700 ms。參數 `color_dodge`（預設 true）、`pink_rise`、`pink_min`；status 多一段 `colour: N jumps M dodges`。
+- 尚未實測：閾值是依 red_scan 的閃光幀估的，要在聂菲斯 I 用 record_frames 對照，必要時調 pink_rise / pink_min。還沒做追 Boss 與空中用打斷角戰技。
+- 打包流程提醒：release-key/ 是由 repo 根目錄 key.pem 轉 pk8 + cert.pem + release-key-public/lineage 臨時生成（已被 .gitignore 排除，別提交）。需先 `apt-get update && apt-get install aapt zipalign apksigner dalvik-exchange`。
+- 發行：releases/phone-mcp-6.21.apk 與 phone-mcp-6.20-to-6.21.patch（約 310 KB，直接傳給主人）。主人自己按「更新」安裝；AI 不要 pm install。
