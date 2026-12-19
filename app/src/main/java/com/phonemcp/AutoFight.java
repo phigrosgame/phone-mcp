@@ -74,7 +74,7 @@ final class AutoFight {
                                 + "(wait up to 6 s for the combo and press it), \"ult N\" / \"大招 N\" (wait up to 20 s for N's ultimate), "
                                 + "\"switch N\" / \"換人 N\", \"wait S\" / \"等 S 秒\". Dodge, lock and attack stay automatic. With a rotation, "
                                 + "skills and ultimates outside it are not used, except on_charge / on_danger"))
-                        .put("preset", prop("string", "a ready rotation: \"42羊狼安\" = team 1 萊萬汀(42) 2 艾爾黛拉(羊) 3 狼衛 4 安塔爾, "
+                        .put("preset", prop("string", "\"主人軸\" = the owner's way with the same team (opener 4+3, every combo pressed with no waiting, 2's skill after a combo, 3's skill every 4 s to stack fire, 1's skill after three of 3's, ultimates 2/3 any time and 4 then 1). A ready rotation: \"42羊狼安\" = team 1 萊萬汀(42) 2 艾爾黛拉(羊) 3 狼衛 4 安塔爾, "
                                 + "single-target rotation from prydwen.gg (opener, loop, ultimates 4 then 1). rotation/opener/ult_order given "
                                 + "here override the preset's"))
                         .put("opener", prop("array", "steps done once at the start, before the rotation loops (same words as rotation)"))
@@ -364,6 +364,7 @@ final class AutoFight {
         boolean colorDodge = true;
         double pinkRise = 0.010, pinkMin = 0.018;
         double plungeEveryS = 0;
+        boolean ownerPlan = false;   // preset 主人軸: the owner's own way of playing the 42羊狼安 team (priorities, never waits)
         boolean chase = true;
         boolean asyncCapture = true;
         int reserve = 0, startOperator = 0, maxS = 180, inset = -1, intervalMs = 0, teamSize = 0;
@@ -388,6 +389,19 @@ final class AutoFight {
     /** Rotations the owner asked for, by team. Slots are the portraits 1-4 at the top right. */
     static String applyPreset(String name, Params p) {
         String n = name.replace(" ", "").replace("+", "").toLowerCase(Locale.US);
+        if (n.equals("主人軸") || n.equals("主人轴") || n.equals("owner") || n.equals("42羊狼安主人")) {
+            // The owner's words (12/19): open with 安塔爾 + 狼衛 skills; press every combo, never wait for one;
+            // 羊 (艾爾黛拉) skill right after a combo shows; in between keep 狼衛's skill going to stack fire, but not
+            // spammed (his combo also adds fire and has a cooldown); at about 4 stacks of fire, 萊萬汀's skill;
+            // 羊 and 狼 ultimates any time, 安塔爾's ultimate just before 萊萬汀's.
+            p.ownerPlan = true;
+            p.rotation = null;
+            p.opener = null;
+            p.ultOrder = new int[]{4, 1};
+            p.onDanger = p.onDanger == 0 ? 2 : p.onDanger;
+            if (p.teamSize == 0) p.teamSize = 4;
+            return null;
+        }
         if (n.equals("42羊狼安") || n.equals("laevatain") || n.equals("萊萬汀") || n.equals("莱万汀")) {
             // prydwen.gg Laevatain single-target team (Laevatain, Ardelia, Wulfgard, Antal). Final Strikes = 42 keeps attacking.
             String e = parseSteps(new JSONArray(java.util.Arrays.asList(
@@ -404,7 +418,7 @@ final class AutoFight {
             if (p.teamSize == 0) p.teamSize = 4;
             return null;
         }
-        return "unknown preset: " + name + " (known: 42羊狼安)";
+        return "unknown preset: " + name + " (known: 42羊狼安, 主人軸)";
     }
 
     static String parseSteps(JSONArray in, Params p) {
@@ -1098,6 +1112,44 @@ final class AutoFight {
             }
         }
 
+        // ---- 主人軸: the owner's own priorities (no fixed order, nothing waits)
+        int ownerOpen = 0, wolfSkills = 0;
+        long lastComboSeenAt, lastWolfAt, lastSheepAt, lastOwnerSkillAt;
+
+        void ownerPlan(long now, int energy, boolean comboNow, boolean danger) {
+            if (comboNow) lastComboSeenAt = now;
+            if (energy < 1 || now - lastOwnerSkillAt < 700) return;
+            int slot = 0;
+            String why = null;
+            if (ownerOpen < 2) {                                   // opener: 安塔爾, then 狼衛
+                slot = ownerOpen == 0 ? 4 : 3;
+                ownerOpen++;
+                why = "open";
+            } else if (danger && p.onDanger >= 1 && !down(p.onDanger, now) && now - lastSheepAt >= 4000) {
+                slot = p.onDanger;
+                why = "danger";
+            } else if (now - lastComboSeenAt < 1500 && now - lastSheepAt >= 8000 && !down(2, now)) {
+                slot = 2;                                         // 羊's skill right after a combo: longer, stronger buff
+                why = "after combo";
+            } else if (wolfSkills >= 3 && !down(1, now)) {
+                slot = 1;                                         // about 4 stacks of fire: 萊萬汀's skill
+                wolfSkills = 0;
+                why = "fire stacked";
+            } else if (now - lastWolfAt >= 4000 && !down(3, now)) {
+                slot = 3;                                         // keep stacking fire, not spammed
+                wolfSkills++;
+                lastWolfAt = now;
+                why = "fire";
+            }
+            if (slot == 0) return;
+            if (slot == 2) lastSheepAt = now;
+            useSkill(now, slot);
+            an.markUsed("EnergyLevelFull");
+            lastOwnerSkillAt = now;
+            log.append("skill ").append(slot).append(" (").append(why).append("); ");
+            if (log.length() > 1500) log.delete(0, log.length() - 1200);
+        }
+
         /** One look at the current rotation step; does it when its condition holds. */
         void rotation(long now, int energy, List<Integer> endFull, boolean comboNow, boolean interrupt, boolean danger, int count) {
             if (rotStepAt == 0) rotStepAt = now;
@@ -1354,7 +1406,7 @@ final class AutoFight {
                     if (charging && !wasCharging) charges++;
                     wasCharging = charging;
                     if (comboUlt() && charging && p.endSkill && p.rotation == null) chargeUlt(now, endFull, count);
-                    else if (p.rotation == null && p.endSkill && hasTarget && !endFull.isEmpty() && !holdUlt(now, charging)
+                    else if (p.rotation == null && !p.ownerPlan && p.endSkill && hasTarget && !endFull.isEmpty() && !holdUlt(now, charging)
                             && now - lastUltAt >= 3000) {
                         an.markUsed("EndSkillFullADB");
                         int idx = endFull.get(0);
@@ -1365,7 +1417,10 @@ final class AutoFight {
                     }
                     chargeDodge(now, endFull, count);
                     boolean danger = !hd.isEmpty();
-                    if (p.rotation != null) {
+                    if (p.ownerPlan) {
+                        ownerPlan(now, energy, comboNow, danger);
+                        if (p.endSkill) ultimates(now, endFull, count, hasTarget, charging);
+                    } else if (p.rotation != null) {
                         rotation(now, energy, endFull, comboNow, charging, danger, count);
                         if (p.endSkill) ultimates(now, endFull, count, hasTarget, charging);
                     } else if (comboUlt() && charging) {
