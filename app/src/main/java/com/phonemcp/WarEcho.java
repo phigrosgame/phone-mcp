@@ -466,7 +466,28 @@ final class WarEcho {
                     }
                     // the glow was low and in the middle, and now it is gone: the player's body covers it, so we
                     // are on it (owner 12-19). Don't turn away: inch forward, then back, checking for the prompt.
-                    if (py > 0.55 && Math.abs(px - 0.5) < 0.15) {
+                    // 6.29: we just turned to put the glow in the middle, which is where the player stands, so a far
+                    // glow (high on the screen) is now behind the body too: walk straight on, watching for the prompt
+                    // and for the glow to show again beside or below the body.
+                    double expX = Math.abs(px - 0.5) > 0.07 ? 0.5 : px;
+                    if (py <= 0.55 && Math.abs(expX - 0.5) < 0.15) {
+                        note("glow behind the body (far): walk straight; ");
+                        boolean again = false;
+                        for (int j = 0; j < 8; j++) {
+                            stick(0, 420);
+                            walks++;
+                            if (tryTouch()) return true;
+                            x = orb();
+                            if (!Double.isNaN(x)) {
+                                note(String.format(Locale.US, "glow again at (%.2f,%.2f) size %d; ", x, orbY, orbR));
+                                again = true;
+                                break;
+                            }
+                        }
+                        if (again) continue;
+                        py = 0.6;   // walked a good way: it should be close now, inch around
+                    }
+                    if (py > 0.55 && Math.abs(expX - 0.5) < 0.15) {
                         note("glow hidden by the body: inch; ");
                         for (int j = 0; j < 3; j++) {
                             stick(0, 150);
