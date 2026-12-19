@@ -34,9 +34,9 @@ final class WarEcho {
         t.put(new JSONObject().put("name", "war_echo").put("description",
                 "明日方舟：终末地 event 战争回响: from the game's main screen (or the stage list, or the team screen), open the event, pick the "
                         + "stage and difficulty, start the challenge, close the stage notes, walk to the start point and touch it, then start "
-                        + "auto_fight. Runs in the background: action start | status | stop. touch_start: only walk to the light point (觸摸光點) and touch it, from where the player stands in any stage. Every step checks the screen text before it taps.")
+                        + "auto_fight. Runs in the background: action start | status | stop. touch_start: only walk to the light point (觸摸光點) and touch it, from where the player stands in any stage. test_frames {name}: run the 触碰 prompt-bar test and the glow finder on every frame of a record_frames recording (one line per frame). Every step checks the screen text before it taps.")
                 .put("inputSchema", new JSONObject().put("type", "object").put("properties", new JSONObject()
-                        .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("start").put("touch_start").put("status").put("stop")))
+                        .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("start").put("touch_start").put("status").put("stop").put("test_frames")))
                         .put("stage", prop("string", "斩首蓄势 | 铳弹砺石 | 裂地旧创 (traditional characters are fine)"))
                         .put("difficulty", prop("string", "普通 | 困难 | 残酷 (traditional characters are fine; default 困难)"))
                         .put("fight", prop("boolean", "start auto_fight once in the stage (default true)"))
@@ -76,6 +76,31 @@ final class WarEcho {
             stopFlag = true;
             if (AutoFight.running) AutoFight.stopFlag = true;
             return text(running ? "stopping" : "not running (auto_fight told to stop too)");
+        }
+        if ("test_frames".equals(act)) {
+            // 6.31: check the detectors on recorded frames (record_frames), so they are tuned on real pictures
+            java.io.File d = new java.io.File(new java.io.File(svc.getFilesDir(), "frames"), a.optString("name", "").replaceAll("[^A-Za-z0-9_\\-]", "_"));
+            java.io.File[] fs = d.listFiles();
+            if (fs == null || fs.length == 0) return McpServer.errorResult("no such recording: " + d.getName());
+            java.util.Arrays.sort(fs);
+            Run r = new Run(svc, b);
+            StringBuilder out = new StringBuilder();
+            int bars = 0;
+            for (java.io.File f : fs) {
+                if (!f.getName().endsWith(".jpg")) continue;
+                android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(f.getPath());
+                if (bm == null) continue;
+                int[] px = new int[bm.getWidth() * bm.getHeight()];
+                bm.getPixels(px, 0, bm.getWidth(), 0, 0, bm.getWidth(), bm.getHeight());
+                Img im = new Img(bm.getWidth(), bm.getHeight(), px);
+                bm.recycle();
+                boolean bar = r.promptBar(im);
+                double gx = r.orbOn(im);
+                if (bar) bars++;
+                out.append(f.getName().replace(".jpg", "")).append(bar ? " BAR" : "")
+                        .append(Double.isNaN(gx) ? "" : String.format(Locale.US, " glow(%.2f,%.2f) size %d", gx, r.orbY, r.orbR)).append('\n');
+            }
+            return text(bars + " frames with the prompt bar\n" + out);
         }
         if ("touch_start".equals(act)) {
             if (running) return McpServer.errorResult("already running; stop it first");
@@ -247,6 +272,9 @@ final class WarEcho {
          *  on lighter ground. Cheap pixel test, so it can run every frame while walking (OCR takes about 1 s and
          *  the prompt shows for only about 1 s when walking past the light point). */
         boolean promptBar(Img f) {
+            // 6.31: checked on the owner's own walk (frames 48-50): bar x 0.61-0.76, y 0.56-0.62; round white icon
+            // centred at (0.6225, 0.592); 触碰 text at x 0.64-0.665. Dark ground alone passed the old test, so the
+            // icon must be there too.
             int x0 = (int) (f.w * 0.675), x1 = (int) (f.w * 0.725), dark = 0, n = 0;   // right of the 触碰 text, before the bar fades
             int yc = (int) (f.h * 0.59), ya = (int) (f.h * 0.525), yb = (int) (f.h * 0.66);
             float band = 0, above = 0, below = 0;
@@ -266,7 +294,16 @@ final class WarEcho {
             band /= n;
             above /= cols;
             below /= cols;
-            return dark >= n * 0.8 && above > band + 30 && below > band + 30;
+            if (!(dark >= n * 0.8 && above > band + 30 && below > band + 30)) return false;
+            // the icon: a white ring with a dark middle, inside the dark bar
+            int ix0 = (int) (f.w * 0.611), ix1 = (int) (f.w * 0.634), iy0 = (int) (f.h * 0.567), iy1 = (int) (f.h * 0.617);
+            int white = 0, m = 0;
+            for (int y = iy0; y < iy1; y += 2)
+                for (int x = ix0; x < ix1; x += 2) {
+                    m++;
+                    if (lumAt(f, x, y) > 190) white++;
+                }
+            return m > 0 && white >= m * 0.12 && white <= m * 0.7;
         }
 
         int lumAt(Img f, int x, int y) {
@@ -293,13 +330,16 @@ final class WarEcho {
                     Thread.sleep(30);
                 }
                 long end = System.currentTimeMillis() + Math.max(0, ms - 120);
+                int hits = 0;
                 while (System.currentTimeMillis() < end) {
                     check();
                     if (promptBar(svc.scripts.screen())) {
-                        barSeen = true;
-                        note("prompt bar while walking; ");
-                        break;
-                    }
+                        if (++hits >= 2 || ms <= 300) {   // two frames in a row (a short push gets one look only)
+                            barSeen = true;
+                            note("prompt bar while walking; ");
+                            break;
+                        }
+                    } else hits = 0;
                     Thread.sleep(20);
                 }
             } finally {
@@ -330,7 +370,7 @@ final class WarEcho {
                 if (t != null) return touchAndCheck(t);
                 if (bar || promptBar(svc.scripts.screen())) {
                     note("tap prompt bar (OCR missed); ");
-                    tapRef((int) (2392 * 0.69), (int) (1080 * 0.59));
+                    tapRef((int) (2392 * 0.64), (int) (1080 * 0.59));
                     return touchedCheck();
                 }
                 if (!seenWalking) return false;
@@ -365,6 +405,10 @@ final class WarEcho {
             Img f = svc.scripts.screen();
             w = f.w;
             h = f.h;
+            return orbOn(f);
+        }
+
+        double orbOn(Img f) {
             int sw = 320, sh = Math.max(1, f.h * 320 / f.w);
             Img s = f.resize(sw, sh);
             float[] lum = new float[sw * sh];
@@ -455,6 +499,14 @@ final class WarEcho {
             }
             Ocr.Text t = touchPrompt();
             if (t != null && touchAndCheck(t)) return true;
+            // 6.31: owner 12-19: the light is almost always straight ahead of the spawn: just walk forward
+            // (pushes of 0.7 s, watching every frame for the prompt), and only then go looking for the glow
+            note("walk straight ahead first; ");
+            for (int k = 0; k < 10; k++) {
+                stick(0, 700);
+                if (tryTouch()) return true;
+            }
+            note("no prompt straight ahead: look for the glow; ");
             int walks = 0;
             for (int look = 0; look < 8 && walks < 30; look++) {
                 double x = orb();
