@@ -310,12 +310,17 @@ final class WarEcho {
 
         /** After a push: touch the prompt if it is there. Reads 触碰 with OCR; if OCR misses but the bar is on screen,
          *  taps the bar. If the bar showed while walking but is gone now (walked past), steps back in short pushes. */
+        int tries;
+
         boolean tryTouch() throws Exception {
             boolean seenWalking = barSeen;
             for (int back = 0; back < 4; back++) {
+                // 6.30: OCR takes ~1 s, so only read when the cheap bar test sees the prompt (or every 4th try)
+                boolean bar = promptBar(svc.scripts.screen());
+                if (!bar && !seenWalking && (tries++ % 4) != 3) return false;
                 Ocr.Text t = touchPrompt();
                 if (t != null) return touchAndCheck(t);
-                if (promptBar(svc.scripts.screen())) {
+                if (bar || promptBar(svc.scripts.screen())) {
                     note("tap prompt bar (OCR missed); ");
                     tapRef((int) (2392 * 0.69), (int) (1080 * 0.59));
                     return touchedCheck();
@@ -452,9 +457,17 @@ final class WarEcho {
                 note(String.format(Locale.US, "glow at %.2f; ", x));
                 for (int k = 0; k < 10 && walks < 30; k++) {
                     double off = x - 0.5;
-                    if (Math.abs(off) > 0.07) turn(off * 80);
-                    // close to the light (low on the screen): short pushes, so we don't run past it
-                    stick(0, orbY > 0.72 ? 220 : orbY > 0.58 ? 300 : 420);
+                    if (orbY > 0.62) {
+                        // 6.30: close (low on the screen, beside the feet): don't turn, push the stick toward it on the
+                        // screen (feet at about 0.5, 0.86); turning a little and walking forward went past it
+                        double dx = (x - 0.5) * w, dy = (0.86 - orbY) * h * 2.0;
+                        double deg = Math.toDegrees(Math.atan2(dx, Math.max(dy, 1)));
+                        note(String.format(Locale.US, "near: push %.0f deg; ", deg));
+                        stick(deg, orbY > 0.75 ? 160 : 220);
+                    } else {
+                        if (Math.abs(off) > 0.07) turn(off * 80);
+                        stick(0, orbY > 0.58 ? 300 : 420);
+                    }
                     note(String.format(Locale.US, "step (%.2f,%.2f); ", x, orbY));
                     walks++;
                     if (tryTouch()) return true;
@@ -489,13 +502,13 @@ final class WarEcho {
                     }
                     if (py > 0.55 && Math.abs(expX - 0.5) < 0.15) {
                         note("glow hidden by the body: inch; ");
-                        for (int j = 0; j < 3; j++) {
-                            stick(0, 150);
+                        // 6.30: a small search around where it went: toward its side first, then the other ways
+                        double side = px >= 0.5 ? 90 : -90;
+                        double[] dirs = {side * 0.5, side, 0, 180, -side, side * 1.5};
+                        for (double d : dirs) {
+                            stick(d, 140);
                             if (tryTouch()) return true;
-                        }
-                        for (int j = 0; j < 5; j++) {
-                            stick(180, 150);
-                            if (tryTouch()) return true;
+                            if (!Double.isNaN(orb()) && orbY > 0.62) break;
                         }
                         x = orb();
                         if (!Double.isNaN(x)) continue;
