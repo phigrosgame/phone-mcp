@@ -317,7 +317,15 @@ final class WarEcho {
             for (int back = 0; back < 4; back++) {
                 // 6.30: OCR takes ~1 s, so only read when the cheap bar test sees the prompt (or every 4th try)
                 boolean bar = promptBar(svc.scripts.screen());
-                if (!bar && !seenWalking && (tries++ % 4) != 3) return false;
+                if (!bar && !seenWalking) {
+                    if ((tries++ % 4) != 3) return false;
+                    // 6.30: walking onto the light can start the stage with no prompt to press (狩獵 12-19):
+                    // every 4th try also read the objective
+                    if (!objectiveTouch()) {
+                        note("objective changed while walking: started; ");
+                        return true;
+                    }
+                }
                 Ocr.Text t = touchPrompt();
                 if (t != null) return touchAndCheck(t);
                 if (bar || promptBar(svc.scripts.screen())) {
