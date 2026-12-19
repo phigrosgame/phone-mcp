@@ -377,8 +377,19 @@ final class WarEcho {
                     }
                 }
             }
+            orbR = 0;
+            if (!Double.isNaN(bx)) {
+                // glow size: bright pixels around the peak (it shrinks as the player gets close, owner 12-19)
+                int px0 = (int) (bx * sw), py0 = (int) (orbY * sh);
+                for (int y = Math.max(0, py0 - 8); y <= Math.min(sh - 1, py0 + 8); y++)
+                    for (int x = Math.max(0, px0 - 8); x <= Math.min(sw - 1, px0 + 8); x++)
+                        if (lum[y * sw + x] >= 200 && grey[y * sw + x]) orbR++;
+            }
             return bx;
         }
+
+        /** bright pixels of the last glow found by orb() (on a 320-wide copy of the screen) */
+        int orbR;
 
         boolean touchAndCheck(Ocr.Text t) throws Exception {
             tapAt(t);
@@ -417,8 +428,28 @@ final class WarEcho {
                     log.append(String.format(Locale.US, "step (%.2f,%.2f); ", x, orbY));
                     walks++;
                     if (tryTouch()) return true;
+                    double px = x, py = orbY;
                     x = orb();
-                    if (Double.isNaN(x)) break;
+                    if (!Double.isNaN(x)) {
+                        log.append(String.format(Locale.US, "size %d; ", orbR));
+                        continue;
+                    }
+                    // the glow was low and in the middle, and now it is gone: the player's body covers it, so we
+                    // are on it (owner 12-19). Don't turn away: inch forward, then back, checking for the prompt.
+                    if (py > 0.55 && Math.abs(px - 0.5) < 0.15) {
+                        log.append("glow hidden by the body: inch; ");
+                        for (int j = 0; j < 3; j++) {
+                            stick(0, 150);
+                            if (tryTouch()) return true;
+                        }
+                        for (int j = 0; j < 5; j++) {
+                            stick(180, 150);
+                            if (tryTouch()) return true;
+                        }
+                        x = orb();
+                        if (!Double.isNaN(x)) continue;
+                    }
+                    break;
                 }
                 look = -1;   // walked toward something: look around again from here
                 if (walks >= 30) break;
