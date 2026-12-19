@@ -167,3 +167,8 @@
 - 尚未實測：閾值是依 red_scan 的閃光幀估的，要在聂菲斯 I 用 record_frames 對照，必要時調 pink_rise / pink_min。還沒做追 Boss 與空中用打斷角戰技。
 - 打包流程提醒：release-key/ 是由 repo 根目錄 key.pem 轉 pk8 + cert.pem + release-key-public/lineage 臨時生成（已被 .gitignore 排除，別提交）。需先 `apt-get update && apt-get install aapt zipalign apksigner dalvik-exchange`。
 - 發行：releases/phone-mcp-6.21.apk 與 phone-mcp-6.20-to-6.21.patch（約 310 KB，直接傳給主人）。主人自己按「更新」安裝；AI 不要 pm install。
+
+## 12/19 下午：6.22（chase）與 6.21 實測
+- 6.21 color_dodge 實測（聂菲斯 I，兩次，錄影 nephis_cd1／cd2）：會觸發（約 100 秒 15 閃 1 跳），pink_min 降到 0.008 也只多閃不多跳；但 Boss 血量沒掉、約 70 秒倒人。瓶頸是 Boss 飛遠鎖不到（"search: none"），不是閃避。
+- 6.22（versionCode 48）：新增 `chase`（預設開）：Boss 血條在畫面上但 2.5 秒鎖不到時，每 1.5 秒往前跑 1.1 秒再試鎖定；status 多 `chase N`。尚未實測。補丁 releases/phone-mcp-6.21-to-6.22.patch（309 KB，已驗證手機 APK sha 相符）。
+- 下一步：裝 6.22 後在聂菲斯 I 測 chase（auto_fight 參數同前，必要時 chase:false 對照）；若還是打不到，考慮 Boss 在空中時用跳躍／下落攻擊或打斷角戰技。

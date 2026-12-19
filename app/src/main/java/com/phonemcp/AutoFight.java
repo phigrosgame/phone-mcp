@@ -55,6 +55,7 @@ final class AutoFight {
                                 + "dodge backwards twice, about when the charged attack lands (default true)"))
                         .put("color_dodge", prop("boolean", "dodge by colour (default true): for bosses whose attacks the screen model cannot see (聂菲斯 pink slash walls / beams): "
                                 + "when the pink-red share of the middle of the screen jumps up, high-jump if it is a wide wall, else dodge"))
+                        .put("chase", prop("boolean", "when the boss health bar is on screen but nothing can be locked (a boss flying far away, 聂菲斯): run forward in short steps and try to lock again, instead of only turning on the spot (default true)"))
                         .put("pink_rise", prop("number", "color_dodge: how much the pink share must rise between two frames to count (default 0.010)"))
                         .put("pink_min", prop("number", "color_dodge: the pink share must also be at least this (default 0.018)"))
                         .put("charge_break", prop("string", "how to break an enemy charge-up (red circle): skill (battle skill, default) | "
@@ -361,6 +362,7 @@ final class AutoFight {
         boolean chargeDodge = true;
         boolean colorDodge = true;
         double pinkRise = 0.010, pinkMin = 0.018;
+        boolean chase = true;
         boolean asyncCapture = true;
         int reserve = 0, startOperator = 0, maxS = 180, inset = -1, intervalMs = 0, teamSize = 0;
         String[] modes = {"cycle", "cycle", "cycle", "cycle"};
@@ -465,6 +467,7 @@ final class AutoFight {
         p.chargeDodge = a.optBoolean("charge_dodge", true);
         p.colorDodge = a.optBoolean("color_dodge", true);
         p.pinkRise = a.optDouble("pink_rise", 0.010);
+        p.chase = a.optBoolean("chase", true);
         p.pinkMin = a.optDouble("pink_min", 0.018);
         if (!p.chargeBreak.equals("skill") && !p.chargeBreak.equals("combo_ult"))
             return McpServer.errorResult("charge_break must be skill or combo_ult");
@@ -574,7 +577,8 @@ final class AutoFight {
         long frameAt;            // when the frame now being acted on was captured
         int warnFrames, dodges;
         float pinkNow, wideNow, pinkPrev;
-        long lastPinkAt;
+        long lastPinkAt, lastChaseAt;
+        int chases;
         int pinkJumps, pinkDodges;
         long reactSum, reactMax;
         long lastWarnFrameAt;
@@ -812,6 +816,15 @@ final class AutoFight {
             long t = System.currentTimeMillis();
             while (System.currentTimeMillis() - t < 900 && !stopFlag) capture();
             return an.locked();
+        }
+
+        /** The boss' health bar is up but it cannot be locked (flying far away): run forward a little, then try to lock. */
+        void chaseStep() throws Exception {
+            walk(0, 1100);
+            if (tryLock()) {
+                lastLockedAt = System.currentTimeMillis();
+                log.append("chase: locked; ");
+            }
         }
 
         /** Nothing to lock and no arrow to an enemy (they are far away, or the fight pushed us to the arena's edge):
@@ -1193,7 +1206,7 @@ final class AutoFight {
                     lastCap = System.currentTimeMillis();
                     if (!capture()) continue;
                     if (frames % 20 == 0) last = String.format(Locale.US, "fighting: %d frames (screen %d, resize %d, model %d ms each; %s), "
-                            + "%d warning frames, %d dodges, %d charge-ups (%d dodged), colour: %d jumps %d dodges (pink %.3f wide %.2f). %s", frames, capMs / frames, prepMs / frames, detMs / frames, modelName, warnFrames, dodges, charges, chargeDodges, pinkJumps, pinkDodges, pinkNow, wideNow, log);
+                            + "%d warning frames, %d dodges, %d charge-ups (%d dodged), colour: %d jumps %d dodges (pink %.3f wide %.2f), chase %d. %s", frames, capMs / frames, prepMs / frames, detMs / frames, modelName, warnFrames, dodges, charges, chargeDodges, pinkJumps, pinkDodges, pinkNow, wideNow, chases, log);
                     now = System.currentTimeMillis();
                     int sel = an.select();
                     if (sel == 0) { // not in the fight HUD (ultimate animation, menu, result screen)
@@ -1259,6 +1272,14 @@ final class AutoFight {
                             lockStage = -1;
                             firstNoLock = false;
                             if (now - lastDodgeAt >= 5000) enqueue(now, FORWARD);
+                        } else if (p.chase && an.boss() && now - lastLockedAt >= 2500 && now - lastChaseAt >= 1500) {
+                            lastChaseAt = now;
+                            chases++;
+                            chaseStep();
+                            noLockStart = 0;
+                            noLockFrames = 0;
+                            lockStage = -1;
+                            continue;
                         } else if (p.search && now - lastLockedAt >= 8000 && searches < 40
                                 && !an.facingLeft() && !an.facingRight() && !an.facingBack()) {
                             search();
