@@ -334,7 +334,7 @@ final class WarEcho {
                 while (System.currentTimeMillis() < end) {
                     check();
                     if (promptBar(svc.scripts.screen())) {
-                        if (++hits >= 2 || ms <= 300) {   // two frames in a row (a short push gets one look only)
+                        if (++hits >= 1) {   // 6.32: one frame is enough now that the icon is checked too (no false hits on the recordings)
                             barSeen = true;
                             note("prompt bar while walking; ");
                             break;
@@ -508,27 +508,28 @@ final class WarEcho {
             double[] looks = {180, 90, 180};
             for (int i = 0; i <= looks.length; i++) {
                 gx = orb();
-                if (!Double.isNaN(gx) && orbY < 0.62) break;
-                gx = Double.NaN;
+                if (!Double.isNaN(gx)) break;
                 if (i < looks.length) turn(looks[i]);
             }
             if (!Double.isNaN(gx)) {
-                note(String.format(Locale.US, "glow (%.2f,%.2f) size %d: aim and walk straight; ", gx, orbY, orbR));
-                if (Math.abs(gx - 0.5) > 0.04) turn((gx - 0.5) * 80);
-                for (int k = 0; k < 14; k++) {
-                    stick(0, 600);
-                    if (tryTouch()) return true;
-                    double x = orb();
-                    if (Double.isNaN(x)) continue;          // behind the body: keep going straight
-                    if (orbY > 0.62) {
+                // 傀 (owner's recording 12-19): the light can be right beside the spawn, low on the screen at
+                // (0.60-0.69, 0.57-0.80): the owner got the prompt with one 0.5 s push. So: look first, then push.
+                note(String.format(Locale.US, "glow (%.2f,%.2f) size %d; ", gx, orbY, orbR));
+                if (orbY < 0.62 && Math.abs(gx - 0.5) > 0.04) turn((gx - 0.5) * 80);
+                for (int k = 0; k < 24; k++) {
+                    double x = k == 0 ? gx : orb();
+                    if (!Double.isNaN(x) && orbY >= 0.62) {
                         double deg = Math.toDegrees(Math.atan2((x - 0.5) * w, Math.max((0.86 - orbY) * h * 2.0, 1)));
                         note(String.format(Locale.US, "near (%.2f,%.2f): push %.0f deg; ", x, orbY, deg));
                         stick(deg, 200);
-                        if (tryTouch()) return true;
-                    } else if (Math.abs(x - 0.5) > 0.1) {
-                        note(String.format(Locale.US, "re-aim (%.2f,%.2f); ", x, orbY));
-                        turn((x - 0.5) * 80);
+                    } else {
+                        if (!Double.isNaN(x) && k > 0 && Math.abs(x - 0.5) > 0.1) {
+                            note(String.format(Locale.US, "re-aim (%.2f,%.2f); ", x, orbY));
+                            turn((x - 0.5) * 80);
+                        }
+                        stick(0, 350);   // owner: 0.7 s pushes run past the prompt
                     }
+                    if (tryTouch()) return true;
                 }
             } else note("no glow ahead, behind or to the sides; ");
             note("not there yet: old search; ");
