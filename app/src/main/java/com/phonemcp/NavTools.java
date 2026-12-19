@@ -57,6 +57,7 @@ final class NavTools {
                         .put("stuck_ms", prop("integer", "no progress for this long counts as stuck (default 2500)"))
                         .put("interact_roi", prop("array", "where the game shows an interact button like 查看 [x,y,w,h] (default 1380,560,620,160); empty list = do not look"))
                         .put("near_distance", prop("number", "at or under this distance, stop when an interact button shows (default 6)"))
+                        .put("auto_interact", prop("boolean", "when arrived with an interact bubble showing (e.g. an NPC name), tap it once (default false)"))
                         .put("aim_px", prop("integer", "camera drag in px that turns a marker at the screen edge to the middle (default 320); tune with a test walk"))
                         .put("use_gemini", prop("boolean", "when blocked, ask Gemini (owner's key) which side is open and where stairs are (default true)"))
                         .put("timeout_s", prop("integer", "run/start: give up after this many seconds (default 60, run max 120)")))));
@@ -70,6 +71,7 @@ final class NavTools {
         int[][] exclude = {{150, 60, 320, 330}, {0, 520, 260, 180}};
         int[] interactRoi = {1380, 560, 620, 160}; // where the game shows 查看 / 交談 / 拾取 when you are next to something
         double nearDistance = 6;  // at or under this, stop and look for an interact button
+        boolean autoInteract = false; // tap the interact bubble when arrived
         int[] joystick = {395, 830};
         int radius = 150;
         int[] jump = {2114, 712};
@@ -120,6 +122,7 @@ final class NavTools {
         if (a.has("roi")) x.roi = arr(a, "roi", x.roi);
         if (a.has("exclude")) x.exclude = rects(a.opt("exclude"));
         if (a.has("interact_roi")) x.interactRoi = arr(a, "interact_roi", x.interactRoi);
+        if (a.has("auto_interact")) x.autoInteract = a.optBoolean("auto_interact", false);
         if (a.has("near_distance")) x.nearDistance = a.optDouble("near_distance", 6);
         x.joystick = arr(a, "joystick", x.joystick);
         if (x.joystick == null) x.joystick = new int[]{395, 830};
@@ -285,6 +288,18 @@ final class NavTools {
         } catch (Exception ignored) {
         }
         return null;
+    }
+
+    /** Taps the "text@x,y" interact prompt once; returns a short note. */
+    static String tapPrompt(ScriptTools b, String ip) {
+        try {
+            int at = ip.lastIndexOf('@'), c = ip.indexOf(',', at);
+            int px = Integer.parseInt(ip.substring(at + 1, c)), py = Integer.parseInt(ip.substring(c + 1));
+            b.callTool("tap", new JSONObject().put("x", px).put("y", py).put("duration_ms", 200));
+            return " (tapped it)";
+        } catch (Exception e) {
+            return " (tap failed)";
+        }
     }
 
     static double parseDistance(String s) {
@@ -481,7 +496,8 @@ final class NavTools {
                             String ip = interactPrompt(svc, f, x);
                             if (ip != null) {
                                 release(b);
-                                return finish(log, String.format(Locale.US, "arrived (%.0f m); interact button: %s", d, ip), d, frames);
+                                String tapped = x.autoInteract ? tapPrompt(b, ip) : "";
+                                return finish(log, String.format(Locale.US, "arrived (%.0f m); interact button: %s%s", d, ip, tapped), d, frames);
                             }
                         }
                         // the user's rule: on a straight path, the distance growing again means we walked past it
@@ -491,7 +507,7 @@ final class NavTools {
                             overshoots++;
                             log.append(String.format(Locale.US, "walked past it (closest %.0f m, now %.0f m); ", bestDist, d));
                             String ip = interactPrompt(svc, f, x);
-                            if (ip != null) return finish(log, String.format(Locale.US, "arrived; interact button: %s", ip), d, frames);
+                            if (ip != null) return finish(log, String.format(Locale.US, "arrived; interact button: %s%s", ip, x.autoInteract ? tapPrompt(b, ip) : ""), d, frames);
                             if (overshoots > 3) return finish(log, "keeps walking past the marker; stopped near it", d, frames);
                             if (h != null && h.cy() <= f.h * 0.8) {
                                 double ddx = (h.cx() - f.w / 2.0) / (f.w / 2.0);

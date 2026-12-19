@@ -10,8 +10,8 @@ android {
         applicationId = "com.phonemcp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 45
-        versionName = "6.19"
+        versionCode = 46
+        versionName = "6.20"
     }
 
     compileOptions {
