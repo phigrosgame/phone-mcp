@@ -228,9 +228,45 @@ final class WarEcho {
             return find("触摸光点") != null || find("光点") != null;
         }
 
-        /** Joystick push: deg 0 = forward, 90 = right. */
+        /** The 触碰 prompt bar (6.26): a dark grey rounded bar right of the player at about x 0.61-0.76, y 0.56-0.62,
+         *  on lighter ground. Cheap pixel test, so it can run every frame while walking (OCR takes about 1 s and
+         *  the prompt shows for only about 1 s when walking past the light point). */
+        boolean promptBar(Img f) {
+            int x0 = (int) (f.w * 0.675), x1 = (int) (f.w * 0.725), dark = 0, n = 0;   // right of the 触碰 text, before the bar fades
+            int yc = (int) (f.h * 0.59), ya = (int) (f.h * 0.525), yb = (int) (f.h * 0.66);
+            float band = 0, above = 0, below = 0;
+            for (int x = x0; x < x1; x += 3) {
+                for (int dy = -6; dy <= 6; dy += 3) {
+                    int q = f.px[(yc + (int) (dy * f.h / 1080.0)) * f.w + x];
+                    int r = (q >> 16) & 255, g = (q >> 8) & 255, bb = q & 255;
+                    int lum = (r + g + bb) / 3, sat = Math.max(r, Math.max(g, bb)) - Math.min(r, Math.min(g, bb));
+                    n++;
+                    if (lum < 85 && sat < 30) dark++;
+                    band += lum;
+                }
+                above += lumAt(f, x, ya);
+                below += lumAt(f, x, yb);
+            }
+            int cols = (x1 - x0 + 2) / 3;
+            band /= n;
+            above /= cols;
+            below /= cols;
+            return dark >= n * 0.8 && above > band + 30 && below > band + 30;
+        }
+
+        int lumAt(Img f, int x, int y) {
+            int q = f.px[y * f.w + x];
+            return (((q >> 16) & 255) + ((q >> 8) & 255) + (q & 255)) / 3;
+        }
+
+        /** set by stick(): the prompt bar showed while walking */
+        boolean barSeen;
+
+        /** Joystick push: deg 0 = forward, 90 = right. While held, watches every frame for the 触碰 prompt bar and
+         *  lets go at once when it shows (6.26: it used to walk on past the prompt). */
         void stick(double deg, long ms) throws Exception {
             check();
+            barSeen = false;
             double sx = w / 2392.0, sy = h / 1080.0;
             int cx = (int) Math.round(395 * sx), cy = (int) Math.round(830 * sy), r = (int) Math.round(130 * sy);
             b.callTool("touch_down", new JSONObject().put("finger", "we_stick").put("x", cx).put("y", cy));
@@ -241,11 +277,41 @@ final class WarEcho {
                             .put("x", cx + (tx - cx) * i / 4).put("y", cy + (ty - cy) * i / 4));
                     Thread.sleep(30);
                 }
-                Thread.sleep(Math.max(0, ms - 120));
+                long end = System.currentTimeMillis() + Math.max(0, ms - 120);
+                while (System.currentTimeMillis() < end) {
+                    check();
+                    if (promptBar(svc.scripts.screen())) {
+                        barSeen = true;
+                        log.append("prompt bar while walking; ");
+                        break;
+                    }
+                    Thread.sleep(20);
+                }
             } finally {
                 b.callTool("touch_up", new JSONObject().put("finger", "we_stick"));
             }
             Thread.sleep(250);
+        }
+
+        /** After a push: touch the prompt if it is there. Reads 触碰 with OCR; if OCR misses but the bar is on screen,
+         *  taps the bar. If the bar showed while walking but is gone now (walked past), steps back in short pushes. */
+        boolean tryTouch() throws Exception {
+            boolean seenWalking = barSeen;
+            for (int back = 0; back < 4; back++) {
+                Ocr.Text t = touchPrompt();
+                if (t != null) return touchAndCheck(t);
+                if (promptBar(svc.scripts.screen())) {
+                    log.append("tap prompt bar (OCR missed); ");
+                    tapRef((int) (2392 * 0.69), (int) (1080 * 0.59));
+                    Thread.sleep(1500);
+                    return !objectiveTouch();
+                }
+                if (!seenWalking) return false;
+                log.append("walked past the prompt, step back; ");
+                stick(180, 160);
+                if (barSeen) seenWalking = true;
+            }
+            return false;
         }
 
         /** Turn the camera: positive = right. A 600 px swipe on the right half is about 90 degrees. */
@@ -350,10 +416,7 @@ final class WarEcho {
                     stick(0, orbY > 0.72 ? 220 : orbY > 0.58 ? 300 : 420);
                     log.append(String.format(Locale.US, "step (%.2f,%.2f); ", x, orbY));
                     walks++;
-                    t = touchPrompt();
-                    if (t != null) {
-                        if (touchAndCheck(t)) return true;
-                    }
+                    if (tryTouch()) return true;
                     x = orb();
                     if (Double.isNaN(x)) break;
                 }
@@ -363,14 +426,12 @@ final class WarEcho {
             // fallback: a line forward, then back past the spawn
             for (int k = 0; k < 8; k++) {
                 stick(0, 350);
-                t = touchPrompt();
-                if (t != null && touchAndCheck(t)) return true;
+                if (tryTouch()) return true;
             }
             turn(180);
             for (int k = 0; k < 16; k++) {
                 stick(0, 350);
-                t = touchPrompt();
-                if (t != null && touchAndCheck(t)) return true;
+                if (tryTouch()) return true;
             }
             return false;
         }
