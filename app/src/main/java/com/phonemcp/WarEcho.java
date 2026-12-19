@@ -501,12 +501,37 @@ final class WarEcho {
             if (t != null && touchAndCheck(t)) return true;
             // 6.31: owner 12-19: the light is almost always straight ahead of the spawn: just walk forward
             // (pushes of 0.7 s, watching every frame for the prompt), and only then go looking for the glow
-            note("walk straight ahead first; ");
-            for (int k = 0; k < 10; k++) {
-                stick(0, 700);
-                if (tryTouch()) return true;
+            // 6.32: the party spawns facing the light, but the camera can face the other way (傀·殘酷: the portal).
+            // Look around for the glow (ahead, behind, sides), aim the camera at it once, then walk straight on,
+            // watching every frame for the prompt; correct the aim only when the glow shows clearly off to a side.
+            double gx = Double.NaN;
+            double[] looks = {180, 90, 180};
+            for (int i = 0; i <= looks.length; i++) {
+                gx = orb();
+                if (!Double.isNaN(gx) && orbY < 0.62) break;
+                gx = Double.NaN;
+                if (i < looks.length) turn(looks[i]);
             }
-            note("no prompt straight ahead: look for the glow; ");
+            if (!Double.isNaN(gx)) {
+                note(String.format(Locale.US, "glow (%.2f,%.2f) size %d: aim and walk straight; ", gx, orbY, orbR));
+                if (Math.abs(gx - 0.5) > 0.04) turn((gx - 0.5) * 80);
+                for (int k = 0; k < 14; k++) {
+                    stick(0, 600);
+                    if (tryTouch()) return true;
+                    double x = orb();
+                    if (Double.isNaN(x)) continue;          // behind the body: keep going straight
+                    if (orbY > 0.62) {
+                        double deg = Math.toDegrees(Math.atan2((x - 0.5) * w, Math.max((0.86 - orbY) * h * 2.0, 1)));
+                        note(String.format(Locale.US, "near (%.2f,%.2f): push %.0f deg; ", x, orbY, deg));
+                        stick(deg, 200);
+                        if (tryTouch()) return true;
+                    } else if (Math.abs(x - 0.5) > 0.1) {
+                        note(String.format(Locale.US, "re-aim (%.2f,%.2f); ", x, orbY));
+                        turn((x - 0.5) * 80);
+                    }
+                }
+            } else note("no glow ahead, behind or to the sides; ");
+            note("not there yet: old search; ");
             int walks = 0;
             for (int look = 0; look < 8 && walks < 30; look++) {
                 double x = orb();
