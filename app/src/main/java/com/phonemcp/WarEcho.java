@@ -32,9 +32,9 @@ final class WarEcho {
         t.put(new JSONObject().put("name", "war_echo").put("description",
                 "明日方舟：终末地 event 战争回响: from the game's main screen (or the stage list, or the team screen), open the event, pick the "
                         + "stage and difficulty, start the challenge, close the stage notes, walk to the start point and touch it, then start "
-                        + "auto_fight. Runs in the background: action start | status | stop. Every step checks the screen text before it taps.")
+                        + "auto_fight. Runs in the background: action start | status | stop. touch_start: only walk to the light point (觸摸光點) and touch it, from where the player stands in any stage. Every step checks the screen text before it taps.")
                 .put("inputSchema", new JSONObject().put("type", "object").put("properties", new JSONObject()
-                        .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("start").put("status").put("stop")))
+                        .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("start").put("touch_start").put("status").put("stop")))
                         .put("stage", prop("string", "斩首蓄势 | 铳弹砺石 | 裂地旧创 (traditional characters are fine)"))
                         .put("difficulty", prop("string", "普通 | 困难 | 残酷 (traditional characters are fine; default 困难)"))
                         .put("fight", prop("boolean", "start auto_fight once in the stage (default true)"))
@@ -70,7 +70,28 @@ final class WarEcho {
             if (AutoFight.running) AutoFight.stopFlag = true;
             return text(running ? "stopping" : "not running (auto_fight told to stop too)");
         }
-        if (!"start".equals(act)) return McpServer.errorResult("action must be start, status or stop");
+        if ("touch_start".equals(act)) {
+            if (running) return McpServer.errorResult("already running; stop it first");
+            running = true;
+            stopFlag = false;
+            last = "starting";
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    Run r = new Run(svc, b);
+                    try {
+                        r.say("find the start point (light point)");
+                        last = (r.findStart() ? "touched the start point. " : "couldn't find the light point. ") + r.log;
+                    } catch (Throwable e) {
+                        last = "error at step " + r.step + ": " + e.getMessage() + ". " + r.log;
+                    } finally {
+                        running = false;
+                    }
+                }
+            }, "war-echo-touch").start();
+            return text("walking to the light point on the phone (war_echo status / stop)");
+        }
+        if (!"start".equals(act)) return McpServer.errorResult("action must be start, touch_start, status or stop");
         final String stage = simp(a.optString("stage", ""));
         if (!stage.equals("斩首蓄势") && !stage.equals("铳弹砺石") && !stage.equals("裂地旧创"))
             return McpServer.errorResult("stage must be 斩首蓄势, 铳弹砺石 or 裂地旧创");
@@ -244,6 +265,8 @@ final class WarEcho {
 
         /** The light point: a small white glowing spot on the ground, clearly brighter than a ring around it.
          *  Returns its x as a fraction of the width, or NaN. Player, joystick and buttons are masked out. */
+        double orbY = 0.5;
+
         double orb() throws Exception {
             check();
             Img f = svc.scripts.screen();
@@ -284,6 +307,7 @@ final class WarEcho {
                     if (c >= 60 && c > best) {
                         best = c;
                         bx = (x + 0.5) / sw;
+                        orbY = (y + 0.5) / sh;
                     }
                 }
             }
@@ -322,7 +346,9 @@ final class WarEcho {
                 for (int k = 0; k < 10 && walks < 30; k++) {
                     double off = x - 0.5;
                     if (Math.abs(off) > 0.07) turn(off * 80);
-                    stick(0, 400);
+                    // close to the light (low on the screen): short pushes, so we don't run past it
+                    stick(0, orbY > 0.72 ? 220 : orbY > 0.58 ? 300 : 420);
+                    log.append(String.format(Locale.US, "step (%.2f,%.2f); ", x, orbY));
                     walks++;
                     t = touchPrompt();
                     if (t != null) {

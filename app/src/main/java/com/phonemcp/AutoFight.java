@@ -37,9 +37,14 @@ final class AutoFight {
                 "明日方舟：终末地: fight by itself (MaaEnd's AutoFight on the phone, with its screen model): holds attack, dodges on red "
                         + "warnings, locks a target, uses combos, picks skills (smart_skill) and full ultimates, switches away from an operator in danger, "
                         + "and stops when the fight is over (or after max_s). action detect (one frame: what the model sees, in screen pixels) "
-                        + "| start (background) | status | stop. Model loads in a few seconds the first time; it is heavy, so the phone warms up.")
+                        + "| start (background) | status | stop | log (this fight's log, one line per frame: SEE what was seen, WHY a decision, DO each tap; "
+                        + "lines, grep, from_s, name). Model loads in a few seconds the first time; it is heavy, so the phone warms up.")
                 .put("inputSchema", new JSONObject().put("type", "object").put("properties", new JSONObject()
-                        .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("detect").put("start").put("status").put("stop")))
+                        .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("detect").put("start").put("status").put("stop").put("log")))
+                        .put("lines", prop("integer", "log: how many lines (default 80, max 2000)"))
+                        .put("grep", prop("string", "log: only lines containing this, e.g. \"DO skill 1\" or \"WHY\""))
+                        .put("from_s", prop("integer", "log: lines from this second of the fight on"))
+                        .put("name", prop("string", "log: a log file name (default: the newest fight)"))
                         .put("attack", prop("boolean", "hold normal attack (default true)"))
                         .put("dodge", prop("boolean", "dodge on warnings (default true)"))
                         .put("model", prop("string", "fp32 (the original screen model) | int8 (a smaller copy, often 2-3x faster on the phone's CPU; default fp32)"))
@@ -98,6 +103,55 @@ final class AutoFight {
     // ------------------------------------------------------------------ geometry
 
     /** MaaEnd 1280x720 layout on this screen. */
+    static volatile java.io.File lastLogFile;
+
+    /** action log: the newest fight's log file (or name), the last N lines, optionally only lines containing a word. */
+    static JSONObject readLog(JSONObject a) throws Exception {
+        PhoneService svc = PhoneService.instance;
+        java.io.File dir = new java.io.File(svc.getFilesDir(), "fight-logs");
+        java.io.File f = lastLogFile;
+        String name = a.optString("name", "");
+        if (!name.isEmpty()) f = new java.io.File(dir, name.endsWith(".txt") ? name : name + ".txt");
+        if (f == null || !f.exists()) {
+            java.io.File[] all = dir.listFiles();
+            if (all == null || all.length == 0) return text("no fight logs yet");
+            java.util.Arrays.sort(all);
+            if (name.isEmpty()) f = all[all.length - 1];
+            else {
+                StringBuilder sb = new StringBuilder("no log " + name + "; logs: ");
+                for (java.io.File x : all) sb.append(x.getName()).append(' ');
+                return text(sb.toString());
+            }
+        }
+        String grep = a.optString("grep", "");
+        int lines = Math.max(1, Math.min(2000, a.optInt("lines", 80)));
+        int from = a.optInt("from_s", -1);
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+        try {
+            String ln;
+            while ((ln = r.readLine()) != null) {
+                if (!grep.isEmpty() && !ln.contains(grep)) continue;
+                if (from >= 0) {
+                    try {
+                        if (Double.parseDouble(ln.trim().split(" ")[0]) < from) continue;
+                    } catch (Exception ignored) {
+                    }
+                    out.add(ln);
+                    if (out.size() >= lines) break;
+                    continue;
+                }
+                out.add(ln);
+                if (out.size() > lines) out.remove(0);
+            }
+        } finally {
+            r.close();
+        }
+        StringBuilder sb = new StringBuilder(f.getName()).append(" (").append(f.length() / 1024).append(" KB)\n");
+        for (String x : out) sb.append(x).append('\n');
+        return text(sb.toString());
+    }
+
     static final class Layout {
         final double s, left, mid, right;
         final int uiX0, uiW, h;
@@ -218,6 +272,35 @@ final class AutoFight {
             if (c >= 3) colHit++;
         }
         return new float[]{n == 0 ? 0 : (float) hit / n, cols == 0 ? 0 : (float) colHit / cols};
+    }
+
+    /** 萊萬汀's 熔火 (dragon fire) stacks: the four-petal icon left of the field operator's HP bar (layout 480,647 'M').
+     *  A lit petal is pink, an unlit one grey. Returns 0-4, or -1 when the icon isn't there (another operator on the field). */
+    static int fireStacks(Img f, Layout L) {
+        int[] c = L.pt(480, 647, 'M');
+        int d = (int) Math.round(8 * L.s);
+        int lit = 0, grey = 0;
+        for (int k = 0; k < 4; k++) {
+            int x = c[0] + (k % 2 == 0 ? -d : d), y = c[1] + (k < 2 ? -d : d);
+            int R = 0, G = 0, B = 0, n = 0;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= f.w || yy >= f.h) continue;
+                    int q = f.px[yy * f.w + xx];
+                    R += (q >> 16) & 255;
+                    G += (q >> 8) & 255;
+                    B += q & 255;
+                    n++;
+                }
+            if (n == 0) continue;
+            R /= n;
+            G /= n;
+            B /= n;
+            if (R > 170 && R - G > 70 && B > 75 && B + 25 > G) lit++;
+            else if (Math.max(R, Math.max(G, B)) - Math.min(R, Math.min(G, B)) < 25 && R > 35 && R < 140) grey++;
+        }
+        return lit + grey >= 3 ? lit : -1;
     }
 
     // ------------------------------------------------------------------ screen analysis (screenanalyzer.go)
@@ -395,6 +478,7 @@ final class AutoFight {
             // spammed (his combo also adds fire and has a cooldown); at about 4 stacks of fire, 萊萬汀's skill;
             // 羊 and 狼 ultimates any time, 安塔爾's ultimate just before 萊萬汀's.
             p.ownerPlan = true;
+            if (p.startOperator == 0) p.startOperator = 1;   // 萊萬汀 stays on the field (the owner's words)
             p.rotation = null;
             p.opener = null;
             p.ultOrder = new int[]{4, 1};
@@ -465,6 +549,7 @@ final class AutoFight {
         if (svc == null) return McpServer.errorResult("accessibility service is off");
         String act = a.optString("action", "detect");
         if ("status".equals(act)) return text((running ? "running. " : "") + last);
+        if ("log".equals(act)) return readLog(a);
         if ("stop".equals(act)) {
             stopFlag = true;
             return text(running ? "stopping" : "not running");
@@ -569,7 +654,11 @@ final class AutoFight {
                 } catch (Throwable e) {
                     last = "error: " + e;
                 } finally {
-                    if (fg != null) fg.stopProducer();
+                    if (fg != null) {
+                        fg.flog("END " + last);
+                        fg.flogClose();
+                        fg.stopProducer();
+                    }
                     running = false;
                     Presence.setAiStatus("done", "自動戰鬥結束");
                 }
@@ -594,6 +683,7 @@ final class AutoFight {
         long frameAt;            // when the frame now being acted on was captured
         int warnFrames, dodges;
         float pinkNow, wideNow, pinkPrev;
+        int fireNow = -1;
         long lastPinkAt, lastChaseAt, lastPlungeAt;
         int chases, plunges;
         int pinkJumps, pinkDodges;
@@ -608,6 +698,43 @@ final class AutoFight {
             this.b = b;
             this.m = m;
             this.p = p;
+            try {
+                java.io.File dir = new java.io.File(svc.getFilesDir(), "fight-logs");
+                dir.mkdirs();
+                java.io.File[] old = dir.listFiles();
+                if (old != null && old.length > 30) {   // keep the newest 30
+                    java.util.Arrays.sort(old);
+                    for (int i = 0; i < old.length - 30; i++) old[i].delete();
+                }
+                logFile = new java.io.File(dir, new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new java.util.Date()) + ".txt");
+                flog = new java.io.BufferedWriter(new java.io.FileWriter(logFile));
+                lastLogFile = logFile;
+            } catch (Exception e) {
+                flog = null;
+            }
+            fightT0 = System.currentTimeMillis();
+        }
+
+        java.io.File logFile;
+        java.io.BufferedWriter flog;
+        long fightT0;
+
+        /** One line in this fight's log file (what was seen, what was done and why), for finding out later why something was missed. */
+        void flog(String line) {
+            if (flog == null) return;
+            try {
+                flog.write(String.format(Locale.US, "%7.2f %s%n", (System.currentTimeMillis() - fightT0) / 1000.0, line));
+            } catch (Exception ignored) {
+            }
+        }
+
+        void flogClose() {
+            if (flog == null) return;
+            try {
+                flog.close();
+            } catch (Exception ignored) {
+            }
+            flog = null;
         }
 
         void enqueue(long at, int a) {
@@ -627,6 +754,7 @@ final class AutoFight {
             int w, h;
             List<D> ds;
             float pink, wide;
+            int fire = -1;
         }
 
         final Object shotLock = new Object();
@@ -667,6 +795,7 @@ final class AutoFight {
                             float[] pk = pinkShare(f);
                             s.pink = pk[0];
                             s.wide = pk[1];
+                            s.fire = fireStacks(f, new Layout(f.w, f.h, p.inset >= 0 ? p.inset : Layout.defaultInset(f.w, f.h)));
                             synchronized (shotLock) {
                                 shot = s;
                                 shotLock.notifyAll();
@@ -745,6 +874,7 @@ final class AutoFight {
                 an.add(s.t, s.ds);
                 pinkNow = s.pink;
                 wideNow = s.wide;
+                fireNow = s.fire;
                 frames++;
                 detMs += s.det;
                 capMs += s.cap;
@@ -764,6 +894,7 @@ final class AutoFight {
             float[] pk2 = pinkShare(f);
             pinkNow = pk2[0];
             wideNow = pk2[1];
+            fireNow = fireStacks(f, L);
             frames++;
             detMs += m.lastMs;
             capMs += c1 - c0;
@@ -881,6 +1012,25 @@ final class AutoFight {
             }
         }
 
+        String actName(int a) {
+            if (a == ATTACK) return "attack";
+            if (a == COMBO) return "combo";
+            if (a >= SKILL && a < SKILL + 4) return "skill " + (a - SKILL + 1);
+            if (a >= END_SKILL && a < END_SKILL + 4) return "ult " + (a - END_SKILL + 1);
+            if (a == LOCK) return "lock";
+            if (a == DODGE) return "dodge";
+            if (a == SLEEP) return "sleep";
+            if (a >= SWITCH && a < SWITCH + 4) return "switch " + (a - SWITCH + 1);
+            if (a == BACK) return "back";
+            if (a == FORWARD) return "forward";
+            if (a == LEFT) return "left";
+            if (a == RIGHT) return "right";
+            if (a == REASSERT) return "re-press attack";
+            if (a == JUMP) return "high jump";
+            if (a == PLUNGE) return "plunge";
+            return "action " + a;
+        }
+
         static final double[][] SKILL_BTN = {{926, 629}, {911, 525}, {975, 439}, {1072, 412}};
         static final double[][] SWITCH_BTN = {{913, 110}, {1004, 110}, {1102, 109}, {1196, 111}};
 
@@ -888,6 +1038,7 @@ final class AutoFight {
             long now = System.currentTimeMillis();
             while (!queue.isEmpty() && queue.get(0).at <= now) {
                 int a = queue.remove(0).a;
+                flog("DO " + actName(a));
                 if (a == ATTACK) tap(1051, 554, 'R');
                 else if (a == COMBO) tap(874, 423, 'R');
                 else if (a >= SKILL && a < SKILL + 4) tap(SKILL_BTN[a - SKILL][0], SKILL_BTN[a - SKILL][1], 'R');
@@ -1116,8 +1267,25 @@ final class AutoFight {
         int ownerOpen = 0, wolfSkills = 0;
         long lastComboSeenAt, lastWolfAt, lastSheepAt, lastOwnerSkillAt;
 
-        void ownerPlan(long now, int energy, boolean comboNow, boolean danger) {
+        long lastFieldFix;
+
+        long lastComboTap;
+
+        void ownerPlan(long now, int energy, boolean comboNow, boolean danger, int sel) {
             if (comboNow) lastComboSeenAt = now;
+            // 萊萬汀 (1) is the one on the field: switch back whenever someone else is
+            if (sel >= 1 && sel != 1 && !down(1, now) && now - lastFieldFix >= 3000) {
+                lastFieldFix = now;
+                enqueue(now, SWITCH);
+                log.append("field→1; ");
+                flog("WHY switch 1: operator " + sel + " is on the field, 萊萬汀 should be");
+            }
+            // the owner presses every combo: when the model doesn't see one lit, still tap the combo button now and
+            // then (it does nothing when no combo is up), so a missed detection doesn't leave a combo unused
+            if (!comboNow && now - lastComboTap >= 1500) {
+                lastComboTap = now;
+                enqueue(now, COMBO);
+            }
             if (energy < 1 || now - lastOwnerSkillAt < 700) return;
             int slot = 0;
             String why = null;
@@ -1125,21 +1293,25 @@ final class AutoFight {
                 slot = ownerOpen == 0 ? 4 : 3;
                 ownerOpen++;
                 why = "open";
+            } else if (fireNow >= 4 && !down(1, now)) {
+                slot = 1;                                         // 4 stacks of 熔火: 萊萬汀's skill
+                wolfSkills = 0;
+                why = "fire 4";
             } else if (danger && p.onDanger >= 1 && !down(p.onDanger, now) && now - lastSheepAt >= 4000) {
                 slot = p.onDanger;
                 why = "danger";
             } else if (now - lastComboSeenAt < 1500 && now - lastSheepAt >= 8000 && !down(2, now)) {
                 slot = 2;                                         // 羊's skill right after a combo: longer, stronger buff
                 why = "after combo";
-            } else if (wolfSkills >= 3 && !down(1, now)) {
-                slot = 1;                                         // about 4 stacks of fire: 萊萬汀's skill
+            } else if (fireNow < 0 && wolfSkills >= 3 && !down(1, now)) {
+                slot = 1;                                         // icon not seen: guess from 狼衛's skills
                 wolfSkills = 0;
-                why = "fire stacked";
-            } else if (now - lastWolfAt >= 4000 && !down(3, now)) {
+                why = "fire guessed";
+            } else if (fireNow < 4 && now - lastWolfAt >= 4000 && !down(3, now)) {
                 slot = 3;                                         // keep stacking fire, not spammed
                 wolfSkills++;
                 lastWolfAt = now;
-                why = "fire";
+                why = "fire " + fireNow + "<4";
             }
             if (slot == 0) return;
             if (slot == 2) lastSheepAt = now;
@@ -1147,6 +1319,7 @@ final class AutoFight {
             an.markUsed("EnergyLevelFull");
             lastOwnerSkillAt = now;
             log.append("skill ").append(slot).append(" (").append(why).append("); ");
+            flog("WHY skill " + slot + ": " + why + " (energy " + energy + ")");
             if (log.length() > 1500) log.delete(0, log.length() - 1200);
         }
 
@@ -1321,7 +1494,7 @@ final class AutoFight {
                         if (pinkNow >= p.pinkMin && rise >= p.pinkRise && now - lastPinkAt >= 700) {
                             lastPinkAt = now;
                             lastWarnFrameAt = frameAt;
-                            if (wideNow >= 0.55f) {
+                            if (wideNow >= 0.55f && p.plungeEveryS > 0) {   // only stages with the 息壤 high-jump button
                                 pinkJumps++;
                                 enqueue(now, JUMP);
                                 enqueue(now + 450, PLUNGE);
@@ -1417,8 +1590,11 @@ final class AutoFight {
                     }
                     chargeDodge(now, endFull, count);
                     boolean danger = !hd.isEmpty();
+                    flog(String.format(Locale.US, "SEE sel=%d energy=%d fire=%d combo=%s comboFull=%s ultFull=%s lock=%s boss=%s charge=%s hpLow=%s pink=%.3f",
+                            sel, energy, fireNow, comboNow ? "lit" : "-", comboFull, endFull, an.locked() ? "y" : "n", an.boss() ? "y" : "n",
+                            charging ? "y" : "n", hd, pinkNow));
                     if (p.ownerPlan) {
-                        ownerPlan(now, energy, comboNow, danger);
+                        ownerPlan(now, energy, comboNow, danger, sel);
                         if (p.endSkill) ultimates(now, endFull, count, hasTarget, charging);
                     } else if (p.rotation != null) {
                         rotation(now, energy, endFull, comboNow, charging, danger, count);
